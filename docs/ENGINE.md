@@ -18,7 +18,8 @@ gets a score a few pictures after it went into the encoder, and that score moves
 ## The control loop
 
 - **Fixed delay.** The loop always waits for the score of the picture `LAG` pictures behind the input (12 with AV1, 9 with the others). It never
-  takes a score early, so the result doesn't depend on timing: the same input gives the same bits.
+  takes a score early, so the result doesn't depend on timing: the same input gives the same bits. (With SSIMULACRA 2 one of our three test clips
+  still changes by a few KB from run to run. We don't know why yet.)
 - **Corrections in flight.** Each score is first converted to what it would have been at the CQ in use now, with a measured slope (`slope`, about
   0.9 VMAF per CQ step for AV1). Otherwise a correction that hasn't come back yet would be made twice.
 - **Two averages.** A long one (40 pictures) holds the target, a short one (10) catches weak moments. The worse of the two decides.
@@ -28,6 +29,19 @@ gets a score a few pictures after it went into the encoder, and that score moves
   instead of a whole second pass.
 
 The tuned values are in `REGLER` and `Format` in [src/smart/turbo.rs](../src/smart/turbo.rs).
+
+## SSIMULACRA 2 instead of VMAF
+
+With `--ssimu2` the same loop runs on SSIMULACRA 2, from our own CUDA kernels in [native/ssimu2.cu](../native/ssimu2.cu). They follow the reference by
+Cloudinary and the colour space of libjxl, with a real Gaussian blur cut off after five pixels and everything in float, so scores can differ slightly
+from the reference.
+
+- **Every third picture** is scored, in between the last score holds. The distance has to be odd: NVENC makes every second and fourth picture better, and
+  with an even distance the average was up to eleven points off.
+- **The loop still thinks in VMAF points.** A picture that reaches the SSIMULACRA 2 target counts as 93, and the distance to it is scaled by how much one CQ step
+  changes each score (`s2_goal`, `s2_step`, measured per format in `s2_werte`). So averages, limits and the second pass stay the same.
+- **The target applies to every second**, not just the average. Usual averages are 2 to 12 points above it.
+- SDR only. HDR is still measured with VMAF.
 
 ## The whole video
 
@@ -50,8 +64,8 @@ the kernels once per process and reworks the motion and VIF kernels.
 
 ## Open questions
 
-1. What should drive the loop? VMAF is fast enough to score every picture. CVVDP and Butteraugli aren't, at least not at this speed. Options: score a
-   sample of pictures with them, or keep VMAF for the fast loop and use them to correct its target per piece.
+1. What should drive the loop? VMAF is fast enough to score every picture, SSIMULACRA 2 every third one. CVVDP and Butteraugli aren't, at least not at
+   this speed. Options: score a sample of pictures with them, or keep VMAF for the fast loop and use them to correct its target per piece.
 2. Is a weakest second the right thing to protect, or rather a low percentile over pictures?
 3. Would a cheap scene cut detector pay off, so that the CQ changes with the cut and not 12 pictures later?
 

@@ -429,6 +429,11 @@ input.time { width: 90px; padding: 0 4px; text-align: center; font: 13px var(--z
   radial-gradient(circle, var(--kerbe) 1.5px, #0000 2px) calc(6px + (100% - 12px) * .263) 50% / 6px 6px no-repeat, radial-gradient(circle, var(--kerbe) 1.5px, #0000 2px) calc(6px + (100% - 12px) * .526) 50% / 6px 6px no-repeat,
   radial-gradient(circle, var(--kerbe) 1.5px, #0000 2px) calc(6px + (100% - 12px) * .737) 50% / 6px 6px no-repeat, radial-gradient(circle, var(--kerbe) 1.5px, #0000 2px) calc(6px + (100% - 12px) * .895) 50% / 6px 6px no-repeat,
   linear-gradient(to right, var(--fill) var(--at, 50%), var(--raise-2) var(--at, 50%)); }
+/* SSIMULACRA 2: 50, 70, 85 von 30 bis 90 */
+.regler input[data-k="smart.ssimu2"]::-webkit-slider-runnable-track { background:
+  radial-gradient(circle, var(--kerbe) 1.5px, #0000 2px) calc(6px + (100% - 12px) * .333) 50% / 6px 6px no-repeat, radial-gradient(circle, var(--kerbe) 1.5px, #0000 2px) calc(6px + (100% - 12px) * .667) 50% / 6px 6px no-repeat,
+  radial-gradient(circle, var(--kerbe) 1.5px, #0000 2px) calc(6px + (100% - 12px) * .917) 50% / 6px 6px no-repeat,
+  linear-gradient(to right, var(--fill) var(--at, 50%), var(--raise-2) var(--at, 50%)); }
 .regler { --kerbe: color-mix(in srgb, var(--sheet) 70%, var(--faint)); }
 /* Außerdem gilt: je Reiter eine Zeile */
 .ub { display: flex; flex-direction: column; gap: 2px; margin: 0 -6px -4px; }

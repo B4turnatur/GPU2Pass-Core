@@ -37,6 +37,24 @@ const ANFANG: f64 = 88.0;
 /// höher zielt er, um Rückstand aufzuholen · `again`: so oft darf ein Stück mit falscher Startstufe gleich neu beginnen.
 const REGLER: [(&str, f64); 7] = [("dip", 0.0), ("win_fast", 10.0), ("wait", 3.0), ("delay", 5.0), ("cap", 3.0), ("carry", 2.0), ("again", 2.0)];
 
+/// SSIMULACRA 2 vergleicht nur jedes dritte Bild. Der Abstand muss ungerade sein: NVENC macht jedes zweite und vierte Bild besser,
+/// bei geradem Abstand liegt die Note bis zu elf Punkte daneben.
+pub(super) const S2_ABSTAND: usize = 3;
+
+/// Punkte in SSIMULACRA 2 je Stufe und Stufe für die Note 60 (gemessen an fünf Clips, Spiele reagieren stärker als Filme)
+fn s2_werte(codec: &str) -> (f64, f64) {
+    match codec {
+        "hevc" => (2.5, 32.0),
+        "h264" => (2.7, 31.0),
+        _ => (2.0, 39.5),
+    }
+}
+
+pub(super) fn skala(codec: &str, ziel: f64) -> super::Skala {
+    let ziel = if ziel > 0.0 { ziel.clamp(30.0, 95.0) } else { 60.0 };
+    super::Skala { ziel, punkt: s2_werte(codec).0 / Format::of(codec, 1.0, 1.0).slope }
+}
+
 /// Was sich je Ausgabeformat unterscheidet.
 struct Format {
     /// VMAF-Verlust je Stufe rund um das Ziel (gemessen)
@@ -458,7 +476,14 @@ impl Smart<'_> {
             let (src, ta, t0, vorn) = self.herkunft(a);
             let (nr, aufgabe) = (nummer(i), runde.map(|r| &r.stuecke[i]));
             let ziel = aufgabe.map_or(goal, |a| a.ziel);
-            let stufe = aufgabe.map_or(format.start + (93.0 - goal) / format.slope, |a| a.stufe).clamp(lo, hi);
+            let start = match self.skala {
+                Some(k) => {
+                    let (je, bei60) = s2_werte(&job.video.codec);
+                    bei60 + (60.0 - k.ziel) / je + if uhd { 3.0 } else { 0.0 }
+                }
+                None => format.start + (93.0 - goal) / format.slope,
+            };
+            let stufe = aufgabe.map_or(start, |a| a.stufe).clamp(lo, hi);
             // Je schwächer das Bild, desto mehr verliert es je Stufe (gemessen, siehe `jobs::ABSTAND`)
             let steil = aufgabe.map_or(format.slope, |a| format.slope.max(crate::jobs::je_stufe(&job.video.codec) * crate::jobs::ABSTAND.0 * (crate::jobs::ABSTAND.1 - a.ziel)));
             let mut plan = String::new();
@@ -487,6 +512,9 @@ impl Smart<'_> {
                 req["ease"] = json!(format.ease);
                 // Vorsprung zurückgeben: nur bei sehr kurzen Stücken. Bei langen kostet es kaum Platz und hält schwache Stellen fern
                 req["back"] = json!(if b - a <= 100 { 1.0 } else { 0.0 });
+                if let Some(k) = self.skala {
+                    (req["s2"], req["s2_goal"], req["s2_step"]) = (json!(S2_ABSTAND), json!(k.ziel), json!(s2_werte(&job.video.codec).0));
+                }
                 if let Some(o) = extra.as_object() {
                     for (k, v) in o {
                         req[k] = v.clone();
@@ -498,6 +526,9 @@ impl Smart<'_> {
                     report();
                 };
                 let r = h.run(id, &req, halt, stand)?;
+                if self.skala.is_some() && !r["ssimu2"].is_number() {
+                    return Err(werk::ZU_ALT.into());
+                }
                 lost = r["missing"].as_u64().unwrap_or(0) as usize;
                 // libvmaf lässt unter Last vereinzelt ein Bild aus: Nachbarwert nehmen, wenn es wirklich einzelne sind
                 let raw: Vec<Option<f64>> = r["scores"].as_array().into_iter().flatten().map(Value::as_f64).collect();
@@ -535,7 +566,8 @@ impl Smart<'_> {
                 }
                 last = Some((cq, quality));
                 plan = plan_from(&scores, r["cqs"].as_str().unwrap_or(""), goal + 0.3, slope, (lo, hi));
-                self.sink.log(&format!("Stück {}: VMAF {vmaf:.1}, schwächste Sekunde {window:.1} – {}. Durchgang mit Plan", i + 1, attempt + 2));
+                let (wie, vmaf, window) = self.skala.map_or(("VMAF", vmaf, window), |k| ("SSIMU2", k.note(vmaf), k.note(window)));
+                self.sink.log(&format!("Stück {}: {wie} {vmaf:.1}, schwächste Sekunde {window:.1} – {}. Durchgang mit Plan", i + 1, attempt + 2));
             }
             missing.fetch_add(lost, SeqCst);
             let (_, cq, window) = best.unwrap();

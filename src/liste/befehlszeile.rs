@@ -21,6 +21,8 @@ const HELP: &str = r#"GPU2Pass on the command line
 Options for "shrink"
   --vmaf 93          Target quality from 80 to 99. 93 is the default, 95 is
                      practically indistinguishable from the original.
+  --ssimu2 60        Measure with SSIMULACRA 2 instead of VMAF, target from 30
+                     to 95. Fast games become much larger than with VMAF 93.
   --max-mb 20        Set a size limit in MB instead of the quality.
   --format av1       av1, hevc or h264. By default the most efficient one your
                      graphics card supports.
@@ -60,6 +62,8 @@ const HILFE: &str = r#"GPU2Pass auf der Kommandozeile
 Optionen für "verkleinern"
   --vmaf 93          Zielqualität von 80 bis 99. 93 ist die Vorgabe, 95 ist
                      praktisch nicht vom Original zu unterscheiden.
+  --ssimu2 60        Mit SSIMULACRA 2 statt VMAF messen, Ziel von 30 bis 95.
+                     Schnelle Spiele werden viel größer als mit VMAF 93.
   --max-mb 20        Statt der Qualität eine Höchstgröße in MB vorgeben.
   --format av1       av1, hevc oder h264. Ohne Angabe das sparsamste, das die
                      Grafikkarte kann.
@@ -84,6 +88,8 @@ bitte mit "start /wait" aufrufen, sonst wartet sie nicht."#;
 struct Wunsch {
     pfade: Vec<String>,
     vmaf: f64,
+    /// Zielnote in SSIMULACRA 2 statt VMAF, 0 = nicht gewählt
+    ssimu2: f64,
     max_mb: f64,
     format: String,
     hoehe: u32,
@@ -96,7 +102,7 @@ struct Wunsch {
 }
 
 fn lies(args: &[String]) -> Result<Wunsch, String> {
-    let mut w = Wunsch { pfade: vec![], vmaf: 93.0, max_mb: 0.0, format: String::new(), hoehe: 0, container: String::new(), ton: "copy".into(), ziel: None, zusatz: ".g2p".into(), unterordner: false, nur_kleiner: true };
+    let mut w = Wunsch { pfade: vec![], vmaf: 93.0, ssimu2: 0.0, max_mb: 0.0, format: String::new(), hoehe: 0, container: String::new(), ton: "copy".into(), ziel: None, zusatz: ".g2p".into(), unterordner: false, nur_kleiner: true };
     let mut i = args.iter();
     while let Some(a) = i.next() {
         let mut wert = || i.next().filter(|v| !v.starts_with("--")).cloned().ok_or_else(|| t(format!("Hinter {a} fehlt eine Angabe."), format!("{a} needs a value.")));
@@ -104,6 +110,7 @@ fn lies(args: &[String]) -> Result<Wunsch, String> {
         let aus = |s: String, l: &[&str]| if l.contains(&s.to_lowercase().as_str()) { Ok(s.to_lowercase()) } else { Err(t(format!("{a} kennt „{s}“ nicht. Möglich sind: {}.", l.join(", ")), format!("{a} does not know “{s}”. Possible values: {}.", l.join(", ")))) };
         match a.as_str() {
             "--vmaf" => w.vmaf = zahl(wert()?, 80.0, 99.0)?,
+            "--ssimu2" => w.ssimu2 = zahl(wert()?, 30.0, 95.0)?,
             "--max-mb" => w.max_mb = zahl(wert()?, 1.0, 1e6)?,
             "--hoehe" | "--height" => w.hoehe = zahl(wert()?, 100.0, 8640.0)? as u32,
             "--format" => w.format = aus(wert()?, &["av1", "hevc", "h264"])?,
@@ -144,7 +151,7 @@ fn auftrag(w: &Wunsch, format: &str, datei: &Path, wurzel: &str) -> Result<Job, 
     let smart = w.max_mb <= 0.0;
     serde_json::from_value(json!({ "id": "cli", "input": datei, "output": raus, "segments": [], "join": true, "mode": if smart { "smart" } else { "simple" },
         "video": { "codec": format, "preset": "p7", "tune": "hq", "ten_bit": smart && format == "av1", "rc": if smart { "cq" } else { "size" }, "size_mb": w.max_mb, "cq": 30, "bitrate_k": 8000, "multipass": false, "scale_h": w.hoehe, "fps": 0 },
-        "smart": { "adaptive": format == "av1", "turbo": true, "target": "vmaf", "vmaf": w.vmaf, "percent": 50, "size_mb": 500, "bitrate_k": 6000, "probes": [26, 38], "workers": 6, "min_scene": 2, "max_scene": 10, "scene_threshold": 8,
+        "smart": { "adaptive": format == "av1", "turbo": true, "target": "vmaf", "vmaf": w.vmaf, "metric": if w.ssimu2 > 0.0 { "ssimu2" } else { "vmaf" }, "ssimu2": w.ssimu2, "percent": 50, "size_mb": 500, "bitrate_k": 6000, "probes": [26, 38], "workers": 6, "min_scene": 2, "max_scene": 10, "scene_threshold": 8,
             "refine": 1, "tol_low": 0.5, "tol_high": 1.5, "measure": "auto", "subsample": 0, "keep_work": false, "report": false, "short_probe": 1 },
         "audio": { "mode": w.ton, "bitrate_k": 160, "first_only": false }, "subs": true, "metadata": true, "overwrite": false, "on_exists": "rename", "faststart": true, "only_smaller": w.nur_kleiner && smart })).map_err(|e| e.to_string())
 }
@@ -193,7 +200,7 @@ fn laufe(mut l: Vec<Job>) -> Result<bool, String> {
                 if r.outputs.is_empty() {
                     println!("  {}", r.note);
                 } else {
-                    println!("  {}: {}  ({:.1} / {:.1} MB{})", t("Fertig".into(), "Done".into()), r.outputs.join(", "), mb(r.out_bytes), mb(r.in_bytes), r.smart.as_ref().map_or(String::new(), |s| format!(", VMAF {:.1}", s.vmaf_mean)));
+                    println!("  {}: {}  ({:.1} / {:.1} MB{})", t("Fertig".into(), "Done".into()), r.outputs.join(", "), mb(r.out_bytes), mb(r.in_bytes), r.smart.as_ref().map_or(String::new(), |s| format!(", {} {:.1}", if s.metric == "vmaf" { "VMAF" } else { "SSIMU2" }, s.vmaf_mean)));
                     if !r.note.is_empty() {
                         println!("  {}", r.note);
                     }
@@ -256,10 +263,11 @@ mod tests {
         for (s, soll) in [("", "fehlt"), ("a.mp4 --vmaf", "fehlt eine Angabe"), ("a.mp4 --vmaf --unterordner", "fehlt eine Angabe"), ("a.mp4 --vmaf 20", "80 bis 99"), ("a.mp4 --format vp9", "av1, hevc, h264"), ("a.mp4 --quatsch", "gibt es nicht"), ("a.mp4 --zusatz a/b", "nicht erlaubt")] {
             assert!(w(s).is_err() && (crate::sprache::windows() != "de" || w(s).unwrap_err().contains(soll)), "{s}: {:?}", w(s));
         }
-        for o in ["--vmaf", "--max-mb", "--format", "--hoehe", "--container", "--ton", "--ziel", "--zusatz", "--unterordner", "--immer-behalten"] {
+        assert_eq!(w("a.mp4 --ssimu2 70").unwrap().ssimu2, 70.0);
+        for o in ["--vmaf", "--ssimu2", "--max-mb", "--format", "--hoehe", "--container", "--ton", "--ziel", "--zusatz", "--unterordner", "--immer-behalten"] {
             assert!(HILFE.contains(o), "{o} fehlt in der Hilfe");
         }
-        for o in ["--vmaf", "--max-mb", "--format", "--height", "--container", "--audio", "--output", "--suffix", "--subfolders", "--keep-larger"] {
+        for o in ["--vmaf", "--ssimu2", "--max-mb", "--format", "--height", "--container", "--audio", "--output", "--suffix", "--subfolders", "--keep-larger"] {
             assert!(HELP.contains(o), "{o} fehlt in der englischen Hilfe");
         }
         assert!(HILFE.lines().chain(HELP.lines()).all(|l| l.chars().count() <= 80), "passt nicht in ein normales Fenster");

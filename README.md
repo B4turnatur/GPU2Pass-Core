@@ -12,6 +12,7 @@ This repository holds the engine and a cut-down version of the app with two area
 | How it works, with pointers into the code | [docs/ENGINE.md](docs/ENGINE.md) |
 | Decode, encode, measure, control loop (C++) | [native/g2pnv.cpp](native/g2pnv.cpp), start at `run_job` and the lambda `control` |
 | Splitting, scheduling, second pass (Rust) | [src/smart/turbo.rs](src/smart/turbo.rs), [src/smart/werk.rs](src/smart/werk.rs) |
+| SSIMULACRA 2 on the card (CUDA) | [native/ssimu2.cu](native/ssimu2.cu), [native/ssimu2.h](native/ssimu2.h) |
 | Our changes to libvmaf | [native/libvmaf/one-stream.patch](native/libvmaf/one-stream.patch) |
 | Older, slower path: scene detection plus probes | [src/smart.rs](src/smart.rs), [src/smart/adaptive.rs](src/smart/adaptive.rs) |
 | Window (plain HTML, CSS, JS) | [ui/](ui) |
@@ -20,7 +21,9 @@ Comments and many names in the code are German, the window speaks English and Ge
 
 ## Known weak spots
 
-- The loop is driven by VMAF 0.6.1. That is the part I'd most like to discuss: CVVDP and Butteraugli look like better judges, but they are much slower.
+- The loop is driven by VMAF 0.6.1 by default. Since 7.3 it can use SSIMULACRA 2 instead (`--ssimu2 60`, or **Measure quality with** in the window), with every third
+  picture scored on the card. It is stricter, so fast games get about twice as big at 60. This is the part I'd most like to discuss: CVVDP and Butteraugli look like
+  better judges, but they are much slower.
 - It reacts, it doesn't look ahead. After a hard cut the first pictures (12 with AV1, 9 with HEVC and H.264) still use the old CQ.
 - It runs P1 or P2 without lookahead. That is fast, not the most efficient NVENC can do.
 - Compared at the same file size, the average is about the same as plain constant quality NVENC. The gain is a better weakest second, and speed. This is an estimate from one gameplay clip, not a proper test with several sizes yet.
@@ -47,6 +50,7 @@ Without the window:
 
 ```
 gpu2pass-core.exe shrink clip.mp4 --vmaf 93 --format av1
+gpu2pass-core.exe shrink clip.mp4 --ssimu2 60 --format av1
 gpu2pass-core.exe --help
 ```
 

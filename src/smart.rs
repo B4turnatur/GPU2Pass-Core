@@ -68,11 +68,27 @@ pub struct Input<'a> {
     pub warm: Option<Warm>,
 }
 
+/// SSIMULACRA 2 statt VMAF: Der Turbo rechnet innen weiter in VMAF-Punkten, 93 steht dabei für die Zielnote. Gezeigt wird die echte Note.
+#[derive(Clone, Copy)]
+pub struct Skala {
+    pub ziel: f64,
+    /// Punkte in SSIMULACRA 2 je VMAF-Punkt
+    pub punkt: f64,
+}
+
+impl Skala {
+    pub fn note(&self, v: f64) -> f64 {
+        self.ziel + (v - 93.0) * self.punkt
+    }
+}
+
 pub struct Part {
     pub rows: Vec<SceneRow>,
     pub frames: usize,
     pub video_in: u64,
     pub video_out: u64,
+    /// None = alle Werte sind VMAF
+    pub skala: Option<Skala>,
     pub target_vmaf: f64,
     pub encodes: usize,
     pub measure: String,
@@ -159,6 +175,8 @@ struct Smart<'a> {
     shape: Shape,
     /// Ziel-VMAF für die Regelung (bei HDR höher als eingestellt)
     goal: f64,
+    /// gemessen wird mit SSIMULACRA 2, `goal` ist dann 93
+    skala: Option<Skala>,
     model: &'static str,
     gpu_vmaf: bool,
     sub: usize,
@@ -1240,6 +1258,11 @@ fn run_inner(inp: Input) -> Result<Part, String> {
     let src_video_bytes = csum[b0] - csum[a0];
     let shape = Shape::of(env)?;
     shape.fits(&job.video.codec)?;
+    let s2 = cfg.metric == "ssimu2" && cfg.target == "vmaf";
+    if s2 && !cfg.turbo {
+        return Err("SSIMULACRA 2 gibt es nur mit Turbo. Bitte Turbo einschalten oder mit VMAF messen.".into());
+    }
+    let skala = (s2 && shape.hdr.is_none()).then(|| turbo::skala(&job.video.codec, cfg.ssimu2));
     let pix = if shape.ten { "yuv420p10le" } else { "yuv420p" };
     // Messung auf der GPU nur bei 8-Bit-Quelle (libvmaf_cuda nimmt 10 Bit nicht direkt an). Eine 10-Bit-Ausgabe aus
     // 8-Bit-Quelle geht trotzdem: scale_cuda wandelt die Fassung auf der Karte nach 8 Bit (gemessen: Wert praktisch gleich).
@@ -1261,7 +1284,8 @@ fn run_inner(inp: Input) -> Result<Part, String> {
         src_bytes: Vec::new(),
         src_rate: src_video_bytes as f64 / (b0 - a0).max(1) as f64,
         pix,
-        goal: shape.goal(cfg.vmaf),
+        goal: if skala.is_some() { 93.0 } else { shape.goal(cfg.vmaf) },
+        skala,
         // kürzere Kante: ein Hochkantvideo mit 1080×1920 ist kein 4K
         model: if shape.w.min(shape.h) > 1440 { "vmaf_4k_v0.6.1" } else { "vmaf_v0.6.1" },
         gpu_vmaf,
@@ -1313,6 +1337,9 @@ fn run_inner(inp: Input) -> Result<Part, String> {
         src_video_bytes as f64 / 1048576.0,
         src_video_bytes as f64 * 8.0 / dur / 1e6
     ));
+    if s2 && skala.is_none() {
+        sink.log(&format!("Hinweis: SSIMULACRA 2 geht hier nur bei SDR. Dieses HDR-Video wird mit VMAF gemessen, Ziel {}.", cfg.vmaf));
+    }
     s.shape.explain(env, sink);
     if lace {
         sink.log(&format!("Halbbilder: Die Aufnahme besteht aus Streifen. Daraus werden {:.0} volle Bilder je Sekunde, so flüssig wie am Fernseher.", 1.0 / fdur));
@@ -1323,7 +1350,7 @@ fn run_inner(inp: Input) -> Result<Part, String> {
     let measure_text = |gpu: bool, sub: usize| {
         format!("{}, {}", if gpu { "Grafikkarte (libvmaf_cuda)" } else { "CPU (libvmaf)" }, if sub == 1 { "jedes Bild".to_string() } else { format!("jedes {sub}. Bild") }) + &s.shape.measure_note()
     };
-    let measure = if cfg.turbo { measure_text(true, 1) } else { measure_text(gpu_vmaf || s.native.is_some(), sub) };
+    let measure = if skala.is_some() { format!("Grafikkarte (SSIMULACRA 2), jedes {}. Bild", turbo::S2_ABSTAND) + &s.shape.measure_note() } else if cfg.turbo { measure_text(true, 1) } else { measure_text(gpu_vmaf || s.native.is_some(), sub) };
     sink.log(&format!("Messung: {measure}"));
 
     if gpu_vmaf || cfg.turbo {
@@ -1435,6 +1462,8 @@ fn run_inner(inp: Input) -> Result<Part, String> {
         model.save(sink);
     }
 
+    let note = |v: f64| skala.map_or(v, |k| k.note(v));
+    let target = skala.map_or(target, |k| k.ziel);
     let rows: Vec<SceneRow> = s
         .chunks
         .iter()
@@ -1443,18 +1472,19 @@ fn run_inner(inp: Input) -> Result<Part, String> {
             let p = s.snapshot(i);
             let pt = p[&key(choice[i])];
             SceneRow {
+                metric: if skala.is_some() { "ssimu2" } else { "" },
                 preset: plans.get(i).map(|p|p.0.clone()).unwrap_or_else(|| job.video.preset.clone()),
                 predicted_cq: plans.get(i).and_then(|p| p.1),
-                vmaf_window: plans.get(i).map(|p|p.2),
+                vmaf_window: plans.get(i).map(|p| note(p.2)),
                 start_s: ((s.pts[a] - s.pts[a0]) * 1000.0).round() / 1000.0,
                 dauer_s: ((s.t(b) - s.t(a)) * 1000.0).round() / 1000.0,
                 bilder: b - a,
                 cq: choice[i],
                 bytes: pt.size,
                 quelle_bytes: s.src_bytes[i],
-                vmaf: pt.vmaf,
-                vmaf_min_bild: pt.vmin,
-                vmaf_p5: pt.p5,
+                vmaf: note(pt.vmaf),
+                vmaf_min_bild: note(pt.vmin),
+                vmaf_p5: note(pt.p5),
                 versuche: p.len(),
             }
         })
@@ -1472,7 +1502,7 @@ fn run_inner(inp: Input) -> Result<Part, String> {
     if let (true, Some(path)) = (cfg.report && !discard, inp.report) {
         let report = json!({"version": env!("CARGO_PKG_VERSION"), "quelle": env.ton.to_string_lossy(), "ausgabe_bytes": out_size,
             "quelle_bytes": info.size, "video_quelle_bytes": src_video_bytes, "video_ausgabe_bytes": video_out,
-            "vmaf_mittel": (mean * 100.0).round() / 100.0, "vmaf_schwaechste_szene": worst, "ziel_vmaf": (target * 100.0).round() / 100.0,
+            "messverfahren": if skala.is_some() { "ssimu2" } else { "vmaf" }, "vmaf_mittel": (mean * 100.0).round() / 100.0, "vmaf_schwaechste_szene": worst, "ziel_vmaf": (target * 100.0).round() / 100.0,
             "dauer_s": (el * 10.0).round() / 10.0, "encodes": encodes, "ffmpeg": tools.ffmpeg, "messung": measure,
             "adaptive": auto, "turbo": turbo_used, "breite": s.shape.w, "hoehe": s.shape.h, "hdr": s.shape.hdr, "encodierte_bilder": s.enc_frames.load(SeqCst),
             "einstellungen": job, "szenen": rows});
@@ -1482,12 +1512,13 @@ fn run_inner(inp: Input) -> Result<Part, String> {
         wipe(&s.work);
     }
     sink.log(&format!(
-        "Fertig: Video {:.1} MB → {:.1} MB | VMAF {mean:.1} im Schnitt, schwächste Szene {worst:.1} | CQ {cq_lo}–{cq_hi} | {el:.0} s ({:.0} Bilder/s)",
+        "Fertig: Video {:.1} MB → {:.1} MB | {} {mean:.1} im Schnitt, schwächste Szene {worst:.1} | CQ {cq_lo}–{cq_hi} | {el:.0} s ({:.0} Bilder/s)",
         src_video_bytes as f64 / 1048576.0,
         video_out as f64 / 1048576.0,
+        if skala.is_some() { "SSIMU2" } else { "VMAF" },
         frames as f64 / el
     ));
-    Ok(Part { rows, frames, video_in: src_video_bytes, video_out, target_vmaf: target, encodes, measure, bericht })
+    Ok(Part { rows, frames, video_in: src_video_bytes, video_out, skala, target_vmaf: target, encodes, measure, bericht })
 }
 
 #[cfg(test)]

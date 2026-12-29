@@ -13,6 +13,11 @@ rem Helligkeit von 10 auf 8 Bit fuer die Messung (luma8.cu): GTX 16 und neuer, d
 if errorlevel 1 (echo FEHLER bei luma8.cu & exit /b 1)
 "%CU%\bin\bin2c.exe" -c -p 0 -n luma8_ptx build\luma8.ptx > build\luma8_ptx.h
 if errorlevel 1 (echo FEHLER bei luma8_ptx.h & exit /b 1)
+rem SSIMULACRA 2 auf der Karte (ssimu2.cu)
+"%CU%\bin\nvcc.exe" -ptx -arch=compute_75 -O3 -use_fast_math ssimu2.cu -o build\ssimu2.ptx
+if errorlevel 1 (echo FEHLER bei ssimu2.cu & exit /b 1)
+"%CU%\bin\bin2c.exe" -c -p 0 -n ssimu2_ptx build\ssimu2.ptx > build\ssimu2_ptx.h
+if errorlevel 1 (echo FEHLER bei ssimu2_ptx.h & exit /b 1)
 cl /nologo /std:c++17 /O2 /MD /EHsc /W3 /utf-8 /DNDEBUG /Zi g2pnv.cpp /Fobuild\ /Fdbuild\ /Febuild\g2pnv.exe ^
   /Ibuild /I"%L%\include" /I"%B%\deps\include" /I"%CU%\include" ^
   /link /DEBUG /PDBALTPATH:%%_PDB%% /OPT:REF /OPT:ICF /MAP:build\g2pnv.map /LIBPATH:"%L%\bin" /LIBPATH:"%CU%\lib\x64" ^

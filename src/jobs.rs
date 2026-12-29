@@ -117,6 +117,12 @@ pub struct SmartOpts {
     /// "vmaf" | "percent" | "size" | "bitrate"
     pub target: String,
     pub vmaf: f64,
+    /// Womit der Turbo bei `target` "vmaf" misst und regelt: "" / "vmaf" | "ssimu2". Alles andere misst immer mit VMAF.
+    #[serde(default)]
+    pub metric: String,
+    /// Zielnote bei `metric` "ssimu2" (0 = 60)
+    #[serde(default)]
+    pub ssimu2: f64,
     pub percent: f64,
     pub size_mb: f64,
     pub bitrate_k: f64,
@@ -254,6 +260,9 @@ pub struct Job {
 
 #[derive(Clone, Serialize)]
 pub struct SceneRow {
+    /// "ssimu2", wenn alle Werte mit `vmaf` im Namen SSIMULACRA 2 sind, sonst leer
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub metric: &'static str,
     pub preset: String,
     pub predicted_cq: Option<f64>,
     pub vmaf_window: Option<f64>,
@@ -272,6 +281,11 @@ pub struct SceneRow {
 
 #[derive(Clone, Serialize)]
 pub struct SmartSummary {
+    /// Womit gemessen wurde: "vmaf" | "ssimu2". Danach richten sich alle Werte mit `vmaf` im Namen.
+    pub metric: &'static str,
+    /// So viele Punkte dieses Verfahrens entsprechen einem VMAF-Punkt (für die Toleranzen)
+    #[serde(skip)]
+    pub punkt: f64,
     pub vmaf_mean: f64,
     pub vmaf_worst: f64,
     pub target_vmaf: f64,
@@ -1239,8 +1253,8 @@ fn cut_short_mit(info: &MediaInfo, cuts: &[Cut], quelle: Result<(f64, f64), Stri
 pub(crate) fn quality_missed(s: &SmartSummary, o: &SmartOpts) -> bool {
     s.scenes.iter().any(|r| match r.vmaf_window {
         Some(w) => {
-            let min = s.target_vmaf - o.tol_low.min(0.5);
-            r.vmaf < min || w + 2.9 < min || (o.floor_drop > 0. && r.vmaf_p5 + o.floor_drop < min)
+            let min = s.target_vmaf - o.tol_low.min(0.5) * s.punkt;
+            r.vmaf < min || w + 2.9 * s.punkt < min || (o.floor_drop > 0. && r.vmaf_p5 + o.floor_drop < min)
         }
         // klassische Suche (HEVC und H.264 ohne Turbo): dieselbe Grenze, mit der sie selbst arbeitet
         None => {
@@ -1257,6 +1271,7 @@ fn stamp(p: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
 
 /// Bringt eine fertige Datei an ihren Platz. Ist der gesperrt, geht die Arbeit nicht verloren: dann daneben als "name (2)".
 pub(crate) fn place(tmp: &Path, fin: &Path) -> Result<(PathBuf, String), String> {
+    wait_until_free(tmp, std::time::Duration::from_secs(60)); // hält jemand das fertige Video fest, ginge sonst gleich die ganze Arbeit verloren
     let Err(why) = finish_file(tmp, fin) else { return Ok((fin.to_path_buf(), String::new())) };
     let other = (2..100).map(|n| with_stem_suffix(fin, &format!(" ({n})"))).find(|p| !p.exists());
     if let Some(o) = other {
@@ -1295,8 +1310,8 @@ fn too_big(before: u64, after: u64, min: f64) -> bool {
 }
 
 /// Warum das Original trotz `replace` bleiben soll (None = darf ersetzt werden).
-/// `fair` = Quelle und Ergebnis sind gleich lang, `vmaf` = Mittelwert, falls Smart gemessen hat.
-fn keep_reason(job: &Job, before: u64, after: u64, fair: bool, vmaf: Option<f64>) -> Option<String> {
+/// `fair` = Quelle und Ergebnis sind gleich lang, `note` = Verfahren und Mittelwert, falls Smart gemessen hat.
+fn keep_reason(job: &Job, before: u64, after: u64, fair: bool, note: Option<(&str, f64)>) -> Option<String> {
     let min = limit_of(job.replace_min_pct, 100.0);
     if min > 0.0 {
         if !fair {
@@ -1308,8 +1323,12 @@ fn keep_reason(job: &Job, before: u64, after: u64, fair: bool, vmaf: Option<f64>
         }
     }
     let min = limit_of(job.replace_min_vmaf, 100.0);
-    match vmaf {
-        Some(v) if min > 0.0 && (v.is_nan() || v < min) => {
+    match note {
+        // Die Grenze gilt für VMAF. Ohne diesen Wert lieber nichts ersetzen
+        Some((m, _)) if min > 0.0 && m != "vmaf" => {
+            Some(format!("Original behalten – gemessen wurde mit SSIMULACRA 2. Ob die Datei VMAF {} erreicht, ist deshalb nicht bekannt.", floor_text(min, 2)))
+        }
+        Some((_, v)) if min > 0.0 && (v.is_nan() || v < min) => {
             Some(format!("Original behalten – Qualität nur VMAF {}, eingestellt sind mindestens {}.", floor_text(v, 2), floor_text(min, 2)))
         }
         _ => None,
@@ -1744,7 +1763,7 @@ fn run_job_inner(tools: &Tools, ctx: &Ctx, job: &Job, sink: &dyn Sink) -> Result
         } else if geht_weg && video && !broken {
             if finals.len() != 1 {
                 notes.push(if job.replace { "Original nicht ersetzt: es sind mehrere Ausgabedateien." } else { "Es sind mehrere Ausgabedateien. Das Original bleibt erhalten." }.into());
-            } else if let Some(why) = keep_reason(job, info.size, out_bytes, fair, result.smart.as_ref().map(|s| s.vmaf_mean)) {
+            } else if let Some(why) = keep_reason(job, info.size, out_bytes, fair, result.smart.as_ref().map(|s| (s.metric, s.vmaf_mean))) {
                 notes.push(why);
             } else if ctx.cancelled() {
                 notes.push("Abgebrochen, das Ergebnis ist aber schon fertig. Das Original bleibt erhalten.".into());
@@ -1961,6 +1980,8 @@ pub(crate) fn summarize(parts: Vec<smart::Part>) -> Option<SmartSummary> {
         return None;
     }
     let mut s = SmartSummary {
+        metric: if parts[0].skala.is_some() { "ssimu2" } else { "vmaf" },
+        punkt: parts[0].skala.map_or(1.0, |k| k.punkt),
         vmaf_mean: 0.0,
         vmaf_worst: 100.0,
         target_vmaf: parts[0].target_vmaf,
@@ -2432,7 +2453,7 @@ pub mod tests {
 
         let mut j = job();
         assert!(j.min_save_pct == 0.0 && j.replace_min_pct == 0.0 && j.replace_min_vmaf == 0.0 && !j.delete_original && j.fallback_output.is_empty());
-        assert_eq!(keep_reason(&j, 1000, 2000, false, Some(10.0)), None, "ohne Schwellen wie bisher");
+        assert_eq!(keep_reason(&j, 1000, 2000, false, Some(("vmaf", 10.0))), None, "ohne Schwellen wie bisher");
         j.replace_min_pct = 10.0;
         assert_eq!(keep_reason(&j, 1000, 960, true, None).unwrap(), "Original behalten – nur 4 % gespart, eingestellt sind mindestens 10 %.");
         assert!(keep_reason(&j, 100_000, 90_040, true, None).unwrap().contains("nur 9,9 %"), "nicht auf 10 runden");
@@ -2446,9 +2467,13 @@ pub mod tests {
         j.replace_min_pct = -3.0;
         j.replace_min_vmaf = 93.0;
         assert_eq!(keep_reason(&j, 1000, 900, true, None), None, "ohne Messung gilt die VMAF-Schwelle nicht");
-        assert_eq!(keep_reason(&j, 1000, 900, true, Some(93.0)), None);
-        assert_eq!(keep_reason(&j, 1000, 900, true, Some(92.996)).unwrap(), "Original behalten – Qualität nur VMAF 92,99, eingestellt sind mindestens 93.");
-        assert!(keep_reason(&j, 1000, 900, true, Some(f64::NAN)).is_some());
+        assert_eq!(keep_reason(&j, 1000, 900, true, Some(("vmaf", 93.0))), None);
+        assert_eq!(keep_reason(&j, 1000, 900, true, Some(("vmaf", 92.996))).unwrap(), "Original behalten – Qualität nur VMAF 92,99, eingestellt sind mindestens 93.");
+        assert!(keep_reason(&j, 1000, 900, true, Some(("vmaf", f64::NAN))).is_some());
+        // mit SSIMULACRA 2 gemessen: Die VMAF-Grenze ist nicht geprüft, das Original bleibt
+        assert!(keep_reason(&j, 1000, 900, true, Some(("ssimu2", 99.0))).unwrap().contains("nicht bekannt"));
+        j.replace_min_vmaf = 0.0;
+        assert_eq!(keep_reason(&j, 1000, 900, true, Some(("ssimu2", 40.0))), None, "ohne Grenze wie sonst");
     }
 
     #[test]
@@ -2741,15 +2766,20 @@ pub mod tests {
     #[test]
     fn verfehlte_qualitaet_auch_in_der_klassischen_suche() {
         let row = |vmaf: f64, window: Option<f64>| SceneRow {
+            metric: "",
             preset: "p4".into(), predicted_cq: None, vmaf_window: window, start_s: 0.0, dauer_s: 1.0, bilder: 30, cq: 40.0, bytes: 1,
             quelle_bytes: 2, vmaf, vmaf_min_bild: vmaf, vmaf_p5: vmaf, versuche: 1,
         };
-        let sum = |r: SceneRow| summarize(vec![smart::Part { rows: vec![r], frames: 30, video_in: 2, video_out: 1, target_vmaf: 93.0, encodes: 1, measure: String::new(), bericht: None }]).unwrap();
+        let sum = |r: SceneRow| summarize(vec![smart::Part { rows: vec![r], frames: 30, video_in: 2, video_out: 1, skala: None, target_vmaf: 93.0, encodes: 1, measure: String::new(), bericht: None }]).unwrap();
         let mut o = job().smart;
         (o.target, o.tol_low) = ("vmaf".into(), 0.5);
         assert!(quality_missed(&sum(row(85.0, None)), &o), "klassisch, 85 statt 93");
         assert!(!quality_missed(&sum(row(92.6, None)), &o) && !quality_missed(&sum(row(93.0, Some(91.0))), &o));
         assert!(quality_missed(&sum(row(93.0, Some(80.0))), &o), "schwache Sekunde");
+        // SSIMULACRA 2: Die Toleranzen gelten in seinen Punkten, bei AV1 rund 2,2 je VMAF-Punkt
+        let k = smart::Skala { ziel: 60.0, punkt: 2.0 / 0.9 };
+        let s2 = |v: f64, w: f64| SmartSummary { metric: "ssimu2", punkt: k.punkt, target_vmaf: 60.0, ..sum(row(v, Some(w))) };
+        assert!((k.note(93.0) - 60.0).abs() < 1e-9 && !quality_missed(&s2(60.0, 54.0), &o) && quality_missed(&s2(60.0, 50.0), &o));
         o.target = "size".into();
         assert!(!quality_missed(&sum(row(85.0, None)), &o), "bei Zielgroesse ist die Qualitaet keine Vorgabe");
     }

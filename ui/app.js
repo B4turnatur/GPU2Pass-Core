@@ -26,7 +26,7 @@ const DEFAULTS = {
   video: { codec: 'av1', preset: 7, uhq: false, ten_bit: 'auto', rc: 'cq', cq: 30, bitrate: 8, size_mb: 50, multipass: false, scale_h: 0, fps: 0,
     lookahead: 32, deep_lookahead: false, spatial_aq: true, temporal_aq: true, aq_strength: 8, gop_s: 0, extra: '',
     aspect: '', speed: 1, fade_in: 0, fade_out: 0, denoise: 0, sharpen: 0, deinterlace: false, tonemap: false, burn_subs: null },
-  smart: { target: 'vmaf', vmaf: 93, percent: 50, size_mb: 500, bitrate: 6, probes: '26,38', workers: 6, min_scene: 2, max_scene: 10,
+  smart: { target: 'vmaf', vmaf: 93, metric: 'vmaf', ssimu2: 60, percent: 50, size_mb: 500, bitrate: 6, probes: '26,38', workers: 6, min_scene: 2, max_scene: 10,
     scene_threshold: 8, refine: 1, tol_low: 0.5, tol_high: 1.5, measure: 'auto', subsample: 0, keep_work: false, report: false, cq_min: 0, cq_max: 0,
     rc: 'cq', floor_drop: 0, pilot: false, short_probe: 1, adaptive: true, turbo: true },
   audio: { mode: 'copy', bitrate_k: 160, first_only: false, mix: false, stereo: false, normalize: false, tracks: [], gain_db: 0 },
@@ -71,6 +71,7 @@ if (rawSettings?.smart && rawSettings.smart.pilot === undefined) {
 const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
 let profiles = isObj(load(KEY_PROF)) ? load(KEY_PROF) : {};
 for (const p of Object.values(profiles)) if (typeof p?.video?.ten_bit === 'boolean') p.video.ten_bit = p.video.ten_bit ? 'an' : 'auto'; // wie in merge()
+for (const p of Object.values(profiles)) if (p?.smart?.vmaf && !p.smart.metric) p.smart.metric = 'vmaf'; // älter als die Wahl des Messverfahrens
 const saveSettings = () => store(KEY, S);
 
 /** „Dateigröße“ gibt es beim Smart 2-Pass seit 7.0 nicht mehr, dafür ist „Wunschgröße“ da. Gespeichertes wird zu „Einfach encoden“ mit derselben Größe. */
@@ -83,10 +84,10 @@ function ohneDateigroesse(C) {
 Object.values(profiles).forEach(ohneDateigroesse);
 
 /** Turbo ist überall der Standard: jedes Profil mit einer Zielqualität nimmt ihn, außer es sagt etwas anderes. */
-const mitTurbo = (vmaf, video) => ({ mode: 'smart', smart: { target: 'vmaf', vmaf, adaptive: true, turbo: true, rc: 'cq' }, video: { uhq: false, extra: '', ...video } });
+const mitTurbo = (vmaf, video) => ({ mode: 'smart', smart: { target: 'vmaf', vmaf, metric: 'vmaf', adaptive: true, turbo: true, rc: 'cq' }, video: { uhq: false, extra: '', ...video } });
 /** Mitgelieferte Profile: überschreiben nur, was sie nennen. */
 const BUILTIN = {
-  'Turbo 3.0 – VMAF 93, nur kleiner': { mode: 'smart', smart: { adaptive: true, turbo: true, target: 'vmaf', vmaf: 93, rc: 'cq', refine: 1, workers: 6, measure: 'auto', floor_drop: 0, tol_low: 0.5, tol_high: 1.5 },
+  'Turbo 3.0 – VMAF 93, nur kleiner': { mode: 'smart', smart: { adaptive: true, turbo: true, target: 'vmaf', vmaf: 93, metric: 'vmaf', rc: 'cq', refine: 1, workers: 6, measure: 'auto', floor_drop: 0, tol_low: 0.5, tol_high: 1.5 },
     out: { only_smaller: true, replace: false },
     video: { codec: 'av1', uhq: false, extra: '', lookahead: 32, spatial_aq: true, temporal_aq: true, ten_bit: 'auto' } },
   'Smart 2.5 – VMAF 93, nur kleiner': { mode: 'smart', smart: { adaptive: true, turbo: false, target: 'vmaf', vmaf: 93, rc: 'cq', refine: 1, workers: 6, measure: 'auto', floor_drop: 0, tol_low: 0.5, tol_high: 1.5 },
@@ -317,7 +318,7 @@ function slim(r, platz) {
   if (!r.smart) return r;
   const l = r.smart.scenes || [], rund = v => Math.round(v * 1000) / 1000, passt = l.length <= platz.szenen;
   if (passt) platz.szenen -= l.length;
-  return { ...r, smart: { ...r.smart, scenes: passt ? l.map(s => ({ start_s: rund(s.start_s), dauer_s: rund(s.dauer_s), cq: s.cq, vmaf: rund(s.vmaf), ...(s.vmaf_window != null && { vmaf_window: rund(s.vmaf_window) }) })) : [] } };
+  return { ...r, smart: { ...r.smart, scenes: passt ? l.map(s => ({ start_s: rund(s.start_s), dauer_s: rund(s.dauer_s), cq: s.cq, vmaf: rund(s.vmaf), ...(s.metric && { metric: s.metric }), ...(s.vmaf_window != null && { vmaf_window: rund(s.vmaf_window) }) })) : [] } };
 }
 /** Die Liste zum Merken oder Speichern als Datei (warteliste.js). */
 function listeZumMerken() {
@@ -704,6 +705,8 @@ const VIRT = {
   usesSuffix: C => !replaces(C) || C.out.replace_min > 0 || C.out.replace_vmaf > 0,
   scaleOk: C => C.mode === 'simple' || C.mode === 'join' || C.mode === 'smart' && has('smart_scale'),
   cropOk: C => cropOk(C),
+  messwahl: C => canTurbo(C) && C.smart.turbo,
+  ssimu: C => mitSsimu(C),
 };
 const getK = k => k in VIRT ? (VIRT[k](cfg()) ? '1' : '0') : k.split('.').reduce((a, p) => a?.[p], scopeOf(k));
 function setK(k, v) { const ps = k.split('.'), last = ps.pop(); ps.reduce((a, p) => a[p], scopeOf(k))[last] = v; }
@@ -751,6 +754,7 @@ function fixup(C) {
 const PRESET = ['', 'am schnellsten', 'sehr schnell', 'schnell', 'ausgewogen', 'gründlich', 'sehr gründlich', 'am gründlichsten'];
 const OUT = {
   'smart.vmaf': v => String(v).replace('.', ','),
+  'smart.ssimu2': v => v,
   'smart.percent': v => `${v} %`,
   'video.cq': v => v,
   'video.preset': v => `P${v} · ${PRESET[v]}`,
@@ -759,7 +763,7 @@ const extOf = C => C.out.container;
 /** Wörter für die Platzhalter {ziel} und {codec} im Namen der Ausgabe (namen.js). */
 function zielWort(C) {
   return C.mode === 'copy' ? 'schnitt' : C.mode === 'simple' ? { cq: `cq${C.video.cq}`, bitrate: `${C.video.bitrate}mbit`, size: `${C.video.size_mb}mb` }[C.video.rc]
-    : { vmaf: `vmaf${C.smart.vmaf}`, percent: `${C.smart.percent}p`, size: `${C.smart.size_mb}mb`, bitrate: `${C.smart.bitrate}mbit` }[C.smart.target];
+    : { vmaf: mitSsimu(C) ? `ssimu${C.smart.ssimu2}` : `vmaf${C.smart.vmaf}`, percent: `${C.smart.percent}p`, size: `${C.smart.size_mb}mb`, bitrate: `${C.smart.bitrate}mbit` }[C.smart.target];
 }
 /** Für das Beispiel in den Einstellungen, solange die Liste leer ist. */
 const BEISPIEL = { path: 'C:\\Clips\\video.mp4', info: { width: 2560, height: 1440, fps: 60, rotation: 0, audio: [] }, geo: { crop: null, rotate: 0, flip: '' }, aufnahme: Date.now() };
@@ -771,6 +775,12 @@ function canAdapt(C) {
 const canPlain = C => C.mode === 'smart' && C.smart.target === 'vmaf' && C.smart.rc === 'cq' && !C.video.uhq && !C.video.extra.trim();
 /** Turbo: alle Formate, auch 10 Bit. Bei AV1 gehört er zur Automatik. */
 const canTurbo = C => canPlain(C) && (C.video.codec !== 'av1' || C.smart.adaptive);
+/** Regelt dieser Auftrag nach SSIMULACRA 2? Das kann nur der Turbo mit einer Zielqualität, sonst gilt immer VMAF. */
+const mitSsimu = C => C.smart.metric === 'ssimu2' && canTurbo(C) && C.smart.turbo;
+/** Name des Verfahrens zu einem Ergebnis oder einer Szene. Fehlt die Angabe, ist es VMAF. */
+const verfahren = x => x?.metric === 'ssimu2' ? 'SSIMULACRA 2' : 'VMAF';
+/** Messwert mit Namen, für Zeilen und Hinweise. Hier die Kurzform, „SSIMULACRA 2 60“ läse sich wie eine Zahl. */
+const noteText = (x, v) => `${x?.metric === 'ssimu2' ? 'SSIMU2' : 'VMAF'} ${de(v)}`;
 /** 10 Bit im Ergebnis? Automatik: bei AV1 im Turbo ja (kleiner, keine Streifen, kaum langsamer), sonst nein: HEVC mit 10 Bit spielen manche alten Geräte nicht ab. */
 const zehnBit = C => C.video.codec !== 'h264' && (C.video.ten_bit === 'an' || C.video.ten_bit === 'auto' && C.video.codec === 'av1' && canTurbo(C) && C.smart.turbo);
 /** Ab wann ersetzt wird, in einem Satz. */
@@ -810,6 +820,12 @@ function syncForm() {
     : q >= 94 ? 'Beim normalen Ansehen kein sichtbarer Unterschied.'
     : q >= 90 ? 'Unterschiede nur im direkten Vergleich.'
     : q >= 85 ? 'Gut zum Teilen und fürs Handy.' : 'Sichtbar komprimiert, dafür sehr klein.';
+  const u = C.smart.ssimu2, ssimu = mitSsimu(C);
+  if (ssimu) {
+    $('#ssimu-wort').textContent = u >= 85 ? 'Sehr hoch' : u >= 70 ? 'Hoch' : u >= 50 ? 'Mittel' : 'Niedrig';
+    $('#vmaf-hint').textContent = 'Schnelle Spiele werden damit viel größer als mit VMAF 93, bei Ziel 60 etwa doppelt so groß. HDR-Videos werden weiter mit VMAF gemessen.';
+  }
+  $('#turbo-text').textContent = ssimu ? 'bis zu 10× schneller als Echtzeit, jedes dritte Bild geprüft' : 'bis zu 10× schneller als Echtzeit, jedes Bild geprüft';
   $('#mode-hint').textContent = MODES[C.mode][1];
   $('#smart-hint').textContent = has('smart_scale') ? ''
     : 'Auflösung und Bildrate bleiben beim Smart 2-Pass wie im Original – sonst lässt sich die Qualität nicht ehrlich messen.';
@@ -992,7 +1008,7 @@ function buildJob(f) {
       lookahead: Math.round(clamp(C.video.lookahead, 0, 250)), spatial_aq: C.video.spatial_aq, temporal_aq: C.video.temporal_aq,
       aq_strength: Math.round(clamp(C.video.aq_strength, 1, 15)), gop_s: Math.max(0, C.video.gop_s), extra: C.video.extra.trim(),
       deep_lookahead: C.video.deep_lookahead },
-    smart: { adaptive: canAdapt(C) && C.smart.adaptive, turbo: canTurbo(C) && C.smart.turbo, target: C.smart.target, vmaf: C.smart.vmaf, percent: C.smart.percent, size_mb: C.smart.size_mb, bitrate_k: C.smart.bitrate * 1000,
+    smart: { adaptive: canAdapt(C) && C.smart.adaptive, turbo: canTurbo(C) && C.smart.turbo, target: C.smart.target, vmaf: C.smart.vmaf, metric: mitSsimu(C) ? 'ssimu2' : 'vmaf', ssimu2: clamp(C.smart.ssimu2, 30, 95), percent: C.smart.percent, size_mb: C.smart.size_mb, bitrate_k: C.smart.bitrate * 1000,
       probes, workers: Math.round(clamp(C.smart.workers, 1, 12)), min_scene: C.smart.min_scene, max_scene: C.smart.max_scene,
       scene_threshold: C.smart.scene_threshold, refine: Math.round(clamp(C.smart.refine, 0, 5)), tol_low: C.smart.tol_low, tol_high: C.smart.tol_high,
       measure: C.smart.measure, subsample: Math.round(Math.max(0, C.smart.subsample)), keep_work: C.smart.keep_work, report: C.smart.report,
@@ -1259,9 +1275,9 @@ function probeDone() {
   render();
   if (!d?.ok) { if (d && !d.cancelled) { toast(d.error, true); log('Probe', d.error); } return; }
   const r = d.result, rate = r.out_bytes * 8 / p.len / 1e6;
-  log('Probe', `${de(p.len)} s ab ${fmtTime(p.a)} → ${fmtBytes(r.out_bytes)} (${de(rate)} Mbit/s)${r.smart ? ` · VMAF ${de(r.smart.vmaf_mean)}` : ''}`);
+  log('Probe', `${de(p.len)} s ab ${fmtTime(p.a)} → ${fmtBytes(r.out_bytes)} (${de(rate)} Mbit/s)${r.smart ? ` · ${noteText(r.smart, r.smart.vmaf_mean)}` : ''}`);
   openCompare({ a: p.f.path, b: p.out, fpsA: p.f.info.fps || 30, map: t => p.a + t * p.info.speed, speed: p.info.speed, geo: p.info.geo, scenes: r.smart?.scenes, sizeA: 0, sizeB: r.out_bytes,
-    title: `Probe · ${p.f.info.name}`, tagB: `Probe · ${de(rate)} Mbit/s${r.smart ? ` · VMAF ${de(r.smart.vmaf_mean)}` : ''}`,
+    title: `Probe · ${p.f.info.name}`, tagB: `Probe · ${de(rate)} Mbit/s${r.smart ? ` · ${noteText(r.smart, r.smart.vmaf_mean)}` : ''}`,
     tagA: p.f.info.bitrate ? `Original · ${de(p.f.info.bitrate / 1e6)} Mbit/s` : 'Original' });
 }
 
@@ -1435,7 +1451,7 @@ function cmpPaint() {
   $('#cmp-tag-b').textContent = cmp.mode === 'diff' ? 'Unterschied (verstärkt) – schwarz = gleich'
     : cmp.tagB || `Ergebnis · ${fmtBytes(cmp.sizeB)}${cmp.sizeA ? ` (${pctChange(cmp.sizeB, cmp.sizeA)})` : ''}`;
   const k = cmp.scenes ? cmp.scenes.findIndex(s => tb >= s.start_s - 1e-3 && tb < s.start_s + s.dauer_s) : -1;
-  $('#cmp-scene').textContent = k >= 0 && cmp.sekunden ? `Bild ${n + 1} · VMAF ${de(cmp.scenes[k].vmaf)}` : k >= 0 ? `Szene ${k + 1}/${cmp.scenes.length} · CQ ${cmp.scenes[k].cq} · VMAF ${de(cmp.scenes[k].vmaf)}` : `Bild ${n + 1}`;
+  $('#cmp-scene').textContent = k >= 0 && cmp.sekunden ? `Bild ${n + 1} · VMAF ${de(cmp.scenes[k].vmaf)}` : k >= 0 ? `Szene ${k + 1}/${cmp.scenes.length} · CQ ${cmp.scenes[k].cq} · ${noteText(cmp.scenes[k], cmp.scenes[k].vmaf)}` : `Bild ${n + 1}`;
 }
 /** Größe des Originals; gezeigt wird davon nur, was nach Zuschneiden und Drehen übrig bleibt. */
 function cmpDims(w, h) {
@@ -1704,7 +1720,7 @@ function doneText(f, groesse = true) {
   if (r.skipped) return 'Übersprungen – gibt es schon';
   if (r.discarded) return 'Verworfen – zu wenig gespart';
   const change = counts(r, f.job?.mode, f.job) ? pctChange(r.out_bytes, r.in_bytes) : '';
-  return `${[r.replaced ? 'Ersetzt' : change && groesse ? '' : 'Fertig', change, (groesse || !change) && fmtBytes(r.out_bytes)].filter(Boolean).join(' · ')}${r.smart ? ` · VMAF ${de(r.smart.vmaf_mean)}` : ''}`;
+  return `${[r.replaced ? 'Ersetzt' : change && groesse ? '' : 'Fertig', change, (groesse || !change) && fmtBytes(r.out_bytes)].filter(Boolean).join(' · ')}${r.smart ? ` · ${noteText(r.smart, r.smart.vmaf_mean)}` : ''}`;
 }
 function renderQueue() {
   Gruppen.klappeFertige();
@@ -1790,7 +1806,7 @@ function renderResult() {
   let html = (r.joined ? '<div class="res-cap">Diese Datei steckt jetzt in einer gemeinsamen Datei mit den anderen Videos der Liste.</div>' : '') + (r.note ? `<div class="res-note">${esc(r.note)}</div>` : '');
   html += `<div class="res-row"><div class="res-big">${before ? `<s>${fmtBytes(before)} →</s> ` : ''}${fmtBytes(r.out_bytes)}` +
     `${before ? `<small${after > before ? ' class="more"' : ''}>${pctChange(after, before)}${r.trimmed ? ' (Bild)' : ''}</small>` : ''}</div>`;
-  if (s) html += `<div class="res-kv"><b>${de(s.vmaf_mean)}</b>VMAF im Schnitt</div><div class="res-kv"><b>${de(s.vmaf_worst)}</b>schwächste Szene</div>` +
+  if (s) html += `<div class="res-kv"><b>${de(s.vmaf_mean)}</b>${verfahren(s)} im Schnitt</div><div class="res-kv"><b>${de(s.vmaf_worst)}</b>schwächste Szene</div>` +
     `<div class="res-kv"><b>${[s.cq_min, s.cq_max].map(v => String(v).replace('.', ',')).join('–')}</b>CQ-Stufen</div>`;
   if (r.seconds) html += `<div class="res-kv"><b>${fmtDur(r.seconds)}</b>gebraucht</div>`;
   if (canCompare(f)) html += `<button class="res-bild" id="res-bild" data-act="compare" title="Links vorher, rechts nachher. Klick öffnet den Vergleich." aria-label="Vergleichen" hidden></button>`;
@@ -1855,7 +1871,7 @@ function renderBar() {
   const codec = { av1: 'AV1', hevc: 'HEVC', h264: 'H.264' }[C.video.codec], encodes = ['smart', 'simple', 'join'].includes(C.mode);
   const num = v => String(v).replace('.', ',');
   const goal = C.mode === 'smart'
-    ? { vmaf: `Qualität VMAF ${num(C.smart.vmaf)}`, percent: `${C.smart.percent} % der Quelle`, size: `${C.smart.size_mb} MB`, bitrate: `${num(C.smart.bitrate)} Mbit/s` }[C.smart.target]
+    ? { vmaf: mitSsimu(C) ? `Qualität SSIMU2 ${num(C.smart.ssimu2)}` : `Qualität VMAF ${num(C.smart.vmaf)}`, percent: `${C.smart.percent} % der Quelle`, size: `${C.smart.size_mb} MB`, bitrate: `${num(C.smart.bitrate)} Mbit/s` }[C.smart.target]
     : ['simple', 'join'].includes(C.mode) ? { cq: `CQ ${C.video.cq}`, bitrate: `${num(C.video.bitrate)} Mbit/s`, size: `höchstens ${C.video.size_mb} MB` }[C.video.rc] : '';
   const audio = ['audio', 'gif'].includes(C.mode) ? '' : { copy: 'Ton kopieren', aac: `Ton AAC ${C.audio.bitrate_k}k`, opus: `Ton Opus ${C.audio.bitrate_k}k`, none: 'ohne Ton' }[C.audio.mode];
   const open = C.mode === 'join' ? joinList().length : state.files.filter(f => !f.off && f.status !== 'done').length, label = MODES[C.mode][0];

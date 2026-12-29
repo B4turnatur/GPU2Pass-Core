@@ -627,6 +627,12 @@ struct Job {
     int delay = 0;     // pictures under way in the encoder, 0 = as many as there are buffers
     int wait = 6;      // pictures the check may lag behind the encoder before the live control waits for it
     double cap = 99;   // a picture counts for the live control at most this much above the target
+    // Steer by SSIMULACRA 2 instead of VMAF: s2 > 0 = compare every s2-th picture (an odd number, NVENC makes every second and
+    // fourth picture better). The live control and the caller keep calculating in VMAF points: a picture with the score s2_goal
+    // counts as 93, and s2_step points of difference as one CQ (= slope VMAF points).
+    int s2 = 0;
+    double s2_goal = 60, s2_step = 2;
+    double s2_mean = 0;              // result: average of the real scores
     std::map<int64_t, double> plan;  // second try: fixed CQ from picture n on ("0:36.5 48:31"), no live control
     std::string cqs;                 // CQ actually used, same notation
     // result
@@ -738,6 +744,8 @@ static bool own_kernel(CUfunction &f, const char *name, std::string &err) {
     CK(cuModuleGetFunction(&f, mod, name));
     return true;
 }
+
+#include "ssimu2.h"
 
 // "stop": nobody needs this piece any more
 static std::mutex g_stop_m;
@@ -1158,6 +1166,9 @@ static bool run_job(Job &J, std::string &err) {
         DBG("buffers");
         for (int k = POOL - 1; k >= 0; k--) { free_in.push_back(k); free_rec.push_back(k); free_bs.push_back(k); }
         // ---- VMAF (CUDA) ----------------------------------------------------------------------
+        const bool s2 = J.s2 > 0;
+        CUfunction to8 = nullptr;
+        if (!s2) {
         VmafConfiguration vc = {};
         vc.log_level = VMAF_LOG_LEVEL_NONE;
         vc.n_threads = 0;
@@ -1170,7 +1181,6 @@ static bool run_job(Job &J, std::string &err) {
         pcfg.pic_params.h = H;
         // 10 bit pictures are rounded to 8 bit for the check: with 16 bit samples libvmaf takes about twice as long and becomes
         // the brake (encoder half idle), and most screens show 8 bit anyway. The video itself keeps its 10 bits.
-        CUfunction to8 = nullptr;
         if (ten && !g_vmaf16 && !own_kernel(to8, "luma8", err)) return false;
         pcfg.pic_params.bpc = to8 ? 8 : 8 * BPS;  // P010 keeps its 10 bits at the top: as 16 bit samples the same brightness
         pcfg.pic_params.pix_fmt = VMAF_PIX_FMT_YUV420P;
@@ -1180,6 +1190,7 @@ static bool run_job(Job &J, std::string &err) {
         mc.name = "vmaf";
         if (vmaf_model_load(&model, &mc, J.model.c_str())) { err = "vmaf model " + J.model; return false; }
         if (vmaf_use_features_from_model(vm, model)) { err = "vmaf features"; return false; }
+        }
         DBG("vmaf");
         // ---- output file ------------------------------------------------------------------------
         if (avformat_alloc_output_context2(&oc, nullptr, "matroska", J.out.c_str()) < 0) { err = "muxer"; return false; }
@@ -1260,6 +1271,7 @@ static bool run_job(Job &J, std::string &err) {
         std::vector<CUevent> ev(POOL, nullptr);
         for (auto &e : ev) CK(cuEventCreate(&e, CU_EVENT_DISABLE_TIMING));
         J.scores.assign(g_novmaf ? 0 : J.frames, NAN);
+        std::vector<double> cq_at(J.frames, J.eo.cq);  // CQ each picture was handed in with
         std::thread vt([&] {
             cuCtxPushCurrent(g_ctx);
             int64_t prev = -1;  // frame whose slots can be handed back next
@@ -1274,6 +1286,21 @@ static bool run_job(Job &J, std::string &err) {
                 if (vmaf_read_pictures(vm, &r, &d, (unsigned)k)) return fail("vmaf_read_pictures");
                 return true;
             };
+            double s2_now = 0, s2_sum = 0;  // latest score, holds until the next comparison
+            int64_t s2_n = 0;
+            auto one_s2 = [&](int64_t k, int s) -> bool {
+                if (k % J.s2 == 0) {
+                    const auto &a = in[s], &b = rec[rec_of[k]];
+                    const S2Pic pa = {a.ptr, a.ptr + a.pitch * H, planar ? a.ptr + a.pitch * H + a.pitch / 2 * (H / 2) : 0, (int)a.pitch, (int)(planar ? a.pitch / 2 : a.pitch), ten};
+                    const S2Pic pb = {b.ptr, b.ptr + b.pitch * H, 0, (int)b.pitch, (int)b.pitch, ten};  // NVENC puts the colour right behind the brightness (tried with 800, 1080, 1440 and 1608 rows)
+                    Ssimu2::Lease l;
+                    if (!l.get(W, H, e) || !l.s->run(pa, pb, c_space, c_range == AVCOL_RANGE_JPEG, ev[s], s2_now, e)) return false;
+                    s2_sum += s2_now;
+                    s2_n++;
+                }
+                J.scores[k] = 93 + (s2_now - J.s2_goal) / J.s2_step * J.slope;
+                return true;
+            };
             for (;;) {
                 std::pair<int64_t, int> t;
                 {
@@ -1282,6 +1309,18 @@ static bool run_job(Job &J, std::string &err) {
                     if (vq.todo.empty()) break;
                     t = vq.todo.front();
                     vq.todo.pop_front();
+                }
+                if (s2) {
+                    const bool ok = one_s2(t.first, t.second);
+                    {
+                        std::lock_guard<std::mutex> g(vq.m);
+                        vq.scored = t.first + 1;
+                        vq.done.push_back((int)t.first);
+                        if (!ok) { vq.err = e.empty() ? "ssimu2" : e; vq.stop = true; }
+                    }
+                    vq.cv.notify_all();
+                    if (!ok) break;
+                    continue;
                 }
                 const bool ok = g_novmaf || one(t.first, t.second);
                 int64_t n = vq.scored;  // only this thread writes it
@@ -1303,6 +1342,7 @@ static bool run_job(Job &J, std::string &err) {
                 vq.cv.notify_all();
                 if (!ok) break;
             }
+            J.s2_mean = s2_n ? s2_sum / s2_n : 0;
             cuCtxPopCurrent(nullptr);
         });
         struct Join {
@@ -1341,7 +1381,6 @@ static bool run_job(Job &J, std::string &err) {
         // VMAF of the finished pictures comes back a fixed number of pictures behind the encoder input (fixed, so that
         // the result does not depend on timing). Each picture's score is first converted to what it would have been
         // at the CQ in use now, so corrections still in flight are not counted twice.
-        std::vector<double> cq_at(J.frames, J.eo.cq);
         double cq = J.eo.cq, avg = 0, wsum = 0, fast = 0, fsum = 0;
         int64_t scored = 0, last_change = 0;
         double real = 0;       // sum of the scores as they are, for the average of the whole piece
@@ -1602,7 +1641,7 @@ static bool run_job(Job &J, std::string &err) {
         if (shown != J.frames) { err = "frames shown " + std::to_string(shown) + " of " + std::to_string(J.frames); return false; }
         vjoin.finish();
         if (!vq.err.empty()) { err = vq.err; return false; }
-        if (g_novmaf) return true;
+        if (g_novmaf || s2) return true;
         if (vmaf_read_pictures(vm, nullptr, nullptr, 0)) { err = "vmaf flush"; return false; }
         for (int64_t k = 0; k < J.frames; k++) {
             double sc = NAN;
@@ -1868,6 +1907,34 @@ static bool clean(const std::string &src, const std::string &out, const std::fun
     return ok;
 }
 
+// ---- "ssimu2": compare two finished files, every n-th picture ------------------------------------------------
+static S2Pic s2_pic(const AVFrame *f) {
+    const bool ten = ((AVHWFramesContext *)f->hw_frames_ctx->data)->sw_format == AV_PIX_FMT_P010;
+    return {(unsigned long long)f->data[0], (unsigned long long)f->data[1], 0, f->linesize[0], f->linesize[1], ten};
+}
+static bool compare(const std::string &src, const std::string &out, int every, int64_t frames, int repeat, std::vector<double> &v, double &ms, std::string &err) {
+    cuCtxPushCurrent(g_ctx);
+    struct Pop { ~Pop() { cuCtxPopCurrent(nullptr); } } pop;
+    Decoder A, B;
+    if (!A.open(src, g_hw, 0, err) || !B.open(out, g_hw, 0, err)) return false;
+    Ssimu2::Lease s;
+    double t = 0, sum = 0;
+    int64_t runs = 0;
+    for (int64_t k = 0; k < frames && A.next(t, err) && B.next(t, err); k++) {
+        if (k % every) continue;
+        if (A.fr->format != AV_PIX_FMT_CUDA || B.fr->format != AV_PIX_FMT_CUDA || A.fr->width != B.fr->width || A.fr->height != B.fr->height) { err = "pictures differ in size or were not decoded on the card"; return false; }
+        CK(cuStreamSynchronize(((AVCUDADeviceContext *)((AVHWDeviceContext *)g_hw->data)->hwctx)->stream));
+        if (!s.s && !s.get(A.fr->width, A.fr->height, err)) return false;
+        double x = 0;
+        const double t0 = now_ms();
+        for (int n = 0; n < repeat; n++, runs++) if (!s.s->run(s2_pic(A.fr), s2_pic(B.fr), A.fr->colorspace, A.fr->color_range == AVCOL_RANGE_JPEG, nullptr, x, err)) return false;
+        sum += now_ms() - t0;
+        v.push_back(x);
+    }
+    ms = runs ? sum / runs : 0;
+    return err.empty();
+}
+
 static void handle(std::string line) {
     Json j;
     if (!parse_json(line, j)) { reply("{\"ok\":false,\"error\":\"bad json\"}"); return; }
@@ -1897,6 +1964,18 @@ static void handle(std::string line) {
         const std::string id = "{\"id\":" + std::to_string(J.id);
         const bool ok = clean(J.src, J.out, [&](double f) { reply(id + ",\"progress\":" + std::to_string(f) + "}"); }, n, moved, err);
         reply(ok ? id + ",\"ok\":true,\"frames\":" + std::to_string(n) + ",\"moved\":" + std::to_string(moved) + "}" : id + ",\"ok\":false,\"error\":\"" + esc(err) + "\"}");
+        return;
+    }
+    if (op == "ssimu2") {
+        std::string err, r = "{\"id\":" + std::to_string(J.id);
+        std::vector<double> v;
+        double ms = 0;
+        char buf[40];
+        if (!compare(J.src, J.out, std::max(1, (int)j.n("every", 1)), (int64_t)j.n("frames", 1e12), std::max(1, (int)j.n("repeat", 1)), v, ms, err)) { reply(r + ",\"ok\":false,\"error\":\"" + esc(err) + "\"}"); return; }
+        snprintf(buf, sizeof buf, ",\"ok\":true,\"ms\":%.4f,\"scores\":[", ms);
+        r += buf;
+        for (size_t k = 0; k < v.size(); k++) { snprintf(buf, sizeof buf, "%s%.4f", k ? "," : "", v[k]); r += buf; }
+        reply(r + "]}");
         return;
     }
     J.model = j.s("model", "vmaf_v0.6.1");
@@ -1958,6 +2037,9 @@ static void handle(std::string line) {
     J.ease = std::clamp(j.n("ease", 0), 0.0, 5.0);
     J.cap = j.n("cap", 99);
     J.wait = std::clamp((int)j.n("wait", 6), 3, 16);
+    J.s2 = J.target > 0 ? (int)j.n("s2", 0) : 0;
+    J.s2_goal = j.n("s2_goal", J.s2_goal);
+    J.s2_step = std::max(0.1, j.n("s2_step", J.s2_step));
     J.again = (int)j.n("again", 0);
     {
         const std::string p = j.s("plan");
@@ -2002,6 +2084,7 @@ static void handle(std::string line) {
     snprintf(buf, sizeof buf, ",\"cq_mean\":%.3f", J.cq_sum / J.frames);
     r += buf;
     r += ",\"cqs\":\"" + J.cqs + "\"";
+    if (J.s2 > 0) { snprintf(buf, sizeof buf, ",\"ssimu2\":%.3f", J.s2_mean); r += buf; }
     if (J.restarts) r += ",\"restarts\":" + std::to_string(J.restarts);
     if (J.missing) r += ",\"missing\":" + std::to_string(J.missing);
     r += ",\"scores\":[";
@@ -2049,7 +2132,7 @@ int main(int argc, char **argv) {
     }
     g_ctx = ((AVCUDADeviceContext *)((AVHWDeviceContext *)g_hw->data)->hwctx)->cuda_ctx;
     if (cuInit(0) != CUDA_SUCCESS) { reply("{\"ready\":false,\"error\":\"cuInit\"}"); return 1; }
-    reply("{\"ready\":true,\"b3\":true,\"multi\":true,\"turbo\":true,\"prep\":true,\"slots\":true,\"clean\":true,\"stop\":true,\"codecs\":\"av1 hevc h264\",\"nvenc_api\":\"" + std::to_string(mv >> 4) + "." + std::to_string(mv & 0xf) + "\"}");
+    reply("{\"ready\":true,\"b3\":true,\"multi\":true,\"turbo\":true,\"prep\":true,\"slots\":true,\"clean\":true,\"stop\":true,\"ssimu2\":true,\"codecs\":\"av1 hevc h264\",\"nvenc_api\":\"" + std::to_string(mv >> 4) + "." + std::to_string(mv & 0xf) + "\"}");
     // one-shot mode for tests: g2pnv.exe once "<json>"
     if (argc >= 3 && std::string(argv[1]) == "once") { handle(argv[2]); return 0; }
     // one thread per request; not collected, because a long list means thousands of them

@@ -3,6 +3,7 @@
 
 use super::{ablage, ms};
 use crate::ff::{self, Ctx, Tools};
+use crate::gang::{Gang, Links};
 use crate::media::write_text;
 use crate::module::{Api, Melder};
 use serde::{Deserialize, Serialize};
@@ -124,8 +125,7 @@ pub fn bekannt(p: &Path) -> Option<Value> {
     for (k, x) in [("path", json!(pfad)), ("name", json!(name)), ("size", json!(m.len())), ("subs_list", json!([]))] {
         o.insert(k.into(), x);
     }
-    let alle = serde_json::to_value(ff::MediaInfo::default()).ok()?;
-    alle.as_object()?.keys().all(|k| o.contains_key(k)).then_some(v)
+    crate::gelesen::vollstaendig(&v).then_some(v)
 }
 
 pub fn stopp() {
@@ -173,35 +173,15 @@ pub struct Fund {
 }
 
 /// Alle Dateien unter `wurzel`, die `passt` haben will. In `zu` landen Ordner, die sich nicht lesen ließen: dort gilt nichts als verschwunden.
-pub fn suche(ctx: &Ctx, wurzel: &Path, passt: &dyn Fn(&Path) -> bool, raus: &mut Vec<Fund>, zu: &mut Vec<String>) {
+pub fn suche(ctx: &Ctx, wurzel: &Path, passt: &(dyn Fn(&Path) -> bool + Sync), raus: &mut Vec<Fund>, zu: &mut Vec<String>) {
     // Nur online vorhandene Dateien (OneDrive) nicht anfassen, sonst lädt Windows sie herunter
     const NUR_ONLINE: u32 = 0x0040_0000 | 0x0004_0000 | 0x1000;
-    let mut stapel = vec![(wurzel.to_path_buf(), 0)];
-    while let Some((dir, tiefe)) = stapel.pop() {
-        if ctx.cancelled() {
-            return;
-        }
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            zu.push(key(&dir.to_string_lossy()));
-            continue;
-        };
-        for d in rd {
-            let Ok(d) = d else {
-                zu.push(key(&dir.to_string_lossy()));
-                break;
-            };
-            let (Ok(t), p) = (d.file_type(), d.path()) else { continue };
-            if t.is_dir() {
-                if tiefe < 20 && !ff::skip_dir(&p) {
-                    stapel.push((p, tiefe + 1));
-                }
-            } else if t.is_file() && passt(&p) {
-                let Ok(m) = d.metadata() else { continue };
-                let (ge, er) = (ms(m.modified()), ms(m.created()));
-                raus.push(Fund { p, s: m.len(), m: ge, e: if er > 0 { ge.min(er) } else { ge }, wolke: m.file_attributes() & NUR_ONLINE != 0 });
-            }
-        }
-    }
+    let b = Gang { tief: 20, faeden: 16, links: Links::Nie, halt: &|| ctx.cancelled(), ordner: &|d| !ff::skip_dir(d), datei: passt }.los(wurzel);
+    zu.extend(b.zu.iter().map(|d| key(&d.to_string_lossy())));
+    raus.extend(b.dateien.into_iter().map(|(p, m)| {
+        let (ge, er) = (ms(m.modified()), ms(m.created()));
+        Fund { p, s: m.len(), m: ge, e: if er > 0 { ge.min(er) } else { ge }, wolke: m.file_attributes() & NUR_ONLINE != 0 }
+    }));
 }
 
 /// Zwei Fassungen derselben Aufnahme sind fast genau gleich lang.

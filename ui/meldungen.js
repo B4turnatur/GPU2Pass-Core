@@ -119,7 +119,7 @@ const Meldungen = (() => {
     const C = cfg(f), v = C.video, teil = [zitat(exe), 'verkleinern', zitat(f.path)];
     const passt = isWhole(f) && isNoGeo(f.geo) && !replaces(C) && (C.mode === 'smart' && C.smart.target === 'vmaf' || C.mode === 'simple' && v.rc === 'size');
     if (!passt) return '';
-    teil.push(...(C.mode === 'smart' ? ['--vmaf', String(C.smart.vmaf).replace(',', '.')] : ['--max-mb', v.size_mb]), '--format', v.codec, '--container', C.out.container, '--ton', { copy: 'kopieren', none: 'ohne' }[C.audio.mode] || 'aac');
+    teil.push(...(C.mode === 'smart' ? mitSsimu(C) ? ['--ssimu2', C.smart.ssimu2] : ['--vmaf', String(C.smart.vmaf).replace(',', '.')] : ['--max-mb', v.size_mb]), '--format', v.codec, '--container', C.out.container, '--ton', { copy: 'kopieren', none: 'ohne' }[C.audio.mode] || 'aac');
     if (v.scale_h) teil.push('--hoehe', v.scale_h);
     if (C.out.dir_mode === 'fixed' && C.out.dir) teil.push('--ziel', zitat(C.out.dir.replace(/\\+$/, '')));
     if (!Namen.ganz(C.out.suffix) && !C.out.suffix.includes('{') && C.out.suffix !== '.g2p' && C.out.suffix.trim()) teil.push('--zusatz', zitat(C.out.suffix));

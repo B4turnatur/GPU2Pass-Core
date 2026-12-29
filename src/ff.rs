@@ -1002,26 +1002,18 @@ pub fn skip_dir(p: &Path) -> bool {
 
 /// Dateien und Ordner zu einer Liste von Videodateien aufloesen. `recursive` nimmt auch Unterordner mit.
 pub fn expand_paths(paths: &[String], recursive: bool) -> Vec<Found> {
-    fn walk(dir: &Path, recursive: bool, depth: usize, out: &mut Vec<String>) {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-        entries.sort();
-        for f in entries.iter().filter(|f| f.is_file() && is_video(f)) {
-            out.push(f.to_string_lossy().into_owned());
-        }
-        if recursive && depth < 12 {
-            for d in entries.iter().filter(|d| d.is_dir() && !skip_dir(d)) {
-                walk(d, recursive, depth + 1, out);
-            }
-        }
-    }
+    use crate::gang::{baumfolge, zugleich, Gang, Links};
+    let gang = Gang { tief: if recursive { 12 } else { 0 }, faeden: 16, links: Links::Alle, halt: &|| false, ordner: &|d| !skip_dir(d), datei: &is_video };
     let mut out = Vec::new();
-    for p in paths.iter().map(PathBuf::from) {
-        if p.is_dir() {
-            let mut files = Vec::new();
-            walk(&p, recursive, 0, &mut files);
+    // Eine gemerkte Liste nennt jede Datei einzeln: gleichzeitig nachsehen, was es davon noch gibt
+    let da = zugleich(paths, 16, |p| Path::new(p).metadata().ok().map(|m| m.is_dir()));
+    for (p, da) in paths.iter().map(PathBuf::from).zip(da) {
+        if da == Some(true) {
+            let mut files: Vec<PathBuf> = gang.los(&p).dateien.into_iter().map(|x| x.0).collect();
+            files.sort_by(|a, b| baumfolge(a, b));
             let root = p.to_string_lossy().into_owned();
-            out.extend(files.into_iter().map(|path| Found { path, root: root.clone() }));
-        } else if p.is_file() && (is_video(&p) || smells_like_video(&p)) {
+            out.extend(files.into_iter().map(|path| Found { path: path.to_string_lossy().into_owned(), root: root.clone() }));
+        } else if da == Some(false) && (is_video(&p) || smells_like_video(&p)) {
             out.push(Found { path: p.to_string_lossy().into_owned(), root: String::new() });
         }
     }

@@ -241,7 +241,7 @@ const Assistent = (() => {
     }
     if (wofuer === 'youtube') Object.assign(teil.audio, { bitrate_k: 320, mix: true });
     const vmaf = wofuer === 'youtube' ? { hoch: 97, mittel: 96, klein: 94 }[guete] : wofuer === 'archiv' ? { hoch: 97, mittel: 95, klein: 93 }[guete] : { hoch: 95, mittel: 93, klein: 88 }[guete];
-    Object.assign(teil, { mode: 'smart', smart: { target: 'vmaf', vmaf, adaptive: true, turbo: true, rc: 'cq', refine: 1, floor_drop: 0, tol_low: .5, tol_high: 1.5 } });
+    Object.assign(teil, { mode: 'smart', smart: { target: 'vmaf', vmaf, metric: 'vmaf', adaptive: true, turbo: true, rc: 'cq', refine: 1, floor_drop: 0, tol_low: .5, tol_high: 1.5 } });
     g.push(`Zielqualität VMAF ${vmaf}: ${{ hoch: 'Beim normalen Ansehen siehst du keinen Unterschied.', mittel: 'Unterschiede gibt es höchstens im direkten Vergleich.', klein: 'Etwas Verlust ist sichtbar, dafür wird es deutlich kleiner.' }[guete]}`);
     if (wofuer === 'android') { teil.video.scale_h = zeilen(1080); g.push('1080p reicht für ein Handy, größere Bilder schafft nicht jedes Gerät.'); }
     if (wofuer === 'fernseher') { teil.video.scale_h = hochkant ? 0 : 2160; g.push('Größer als 4K können die meisten Fernseher nicht.'); }

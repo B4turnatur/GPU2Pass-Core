@@ -7,6 +7,8 @@
 
 mod ff;
 mod filter;
+mod gang;
+mod gelesen;
 mod jobs;
 mod karte;
 mod kurz;
@@ -62,11 +64,12 @@ fn init_tools(state: State<AppState>, dir: Option<String>) -> Result<Tools, Stri
 #[tauri::command(async)]
 fn probe(state: State<AppState>, path: String) -> Result<Value, String> {
     let (tools, p) = (state.tools()?, Path::new(&path));
-    // Was die Mediathek schon kennt, muss kein eigenes ffprobe noch einmal lesen: Bei Hunderten Dateien ist das der größte Teil der Wartezeit
-    if let Some(v) = mediathek::bekannt(p) {
-        return Ok(v);
+    // Was schon einmal gelesen wurde, braucht kein eigenes ffprobe mehr, auch nicht nach einem Neustart: Bei Hunderten Dateien ist das der
+    // größte Teil der Wartezeit, vor allem über eine NAS
+    match p.metadata() {
+        Ok(m) => gelesen::info(&tools, p, &m),
+        Err(_) => Ok(json!(ff::probe(&tools, None, p)?)), // nennt den Grund
     }
-    Ok(json!(ff::probe(&tools, None, p)?))
 }
 
 /// Zeiten aller Keyframes (Sekunden ab Dateianfang) - dort kann ohne Encoden geschnitten werden.

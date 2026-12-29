@@ -36,7 +36,7 @@ const Potenzial = (() => {
   function lage(f) {
     const C = cfg(f), i = f.info, simple = C.mode === 'simple';
     if (!simple && C.mode !== 'smart') return null;
-    const art = simple ? C.video.rc : C.smart.target, wert = simple ? { cq: C.video.cq, bitrate: C.video.bitrate, size: C.video.size_mb }[art] : { vmaf: C.smart.vmaf, percent: C.smart.percent, size: C.smart.size_mb, bitrate: C.smart.bitrate }[art];
+    const art = simple ? C.video.rc : mitSsimu(C) ? 'ssimu2' : C.smart.target, wert = simple ? { cq: C.video.cq, bitrate: C.video.bitrate, size: C.video.size_mb }[art] : { vmaf: C.smart.vmaf, ssimu2: C.smart.ssimu2, percent: C.smart.percent, size: C.smart.size_mb, bitrate: C.smart.bitrate }[art];
     const [w, h] = outDims(f, geoFor(f, C)), k = VIRT.scaleOk(C) && C.video.scale_h > 0 ? Math.min(1, C.video.scale_h / h) : 1;
     const ton = i.audio.reduce((a, t) => a + (t.bitrate || 0), 0), alles = i.duration > 0.1 ? i.size * 8 / i.duration : i.bitrate;
     const tonNeu = { copy: ton, none: 0 }[C.audio.mode] ?? C.audio.bitrate_k * 1000 * Math.min(1, i.audio.length);
@@ -51,6 +51,7 @@ const Potenzial = (() => {
     if (!(l.alles > 0)) return { q: NaN, stufe: 'unklar', grund: 'Die Bitrate dieser Datei ist nicht bekannt.' };
     if (l.art === 'size') { const q = l.wert * 1048576 / (f.info.size * l.rest); return { q, stufe: stufe(q, true), grund: 'Ergibt sich aus deiner Zielgröße.' }; }
     if (l.art === 'bitrate') { const q = (l.wert * 1e6 + l.tonNeu) / l.alles; return { q, stufe: stufe(q, true), grund: 'Ergibt sich aus deiner Ziel-Bitrate.' }; }
+    if (l.art === 'ssimu2') return { q: NaN, stufe: 'unklar', grund: 'Mit SSIMULACRA 2 hängt die Größe stark vom Inhalt ab und lässt sich nicht vorher abschätzen. Eine Probe zeigt es.' };
     if (l.art !== 'vmaf') return { q: NaN, stufe: 'unklar', grund: 'Bei fester Qualitätsstufe lässt sich die Größe nicht vorher abschätzen. Eine Probe zeigt es.' };
     const v = verlauf(), pfad = pathKey(f.path), schon = v.von.get(pfad);
     if (v.aus.get(pfad) === f.info.size) return { q: 1, stufe: 'kaum', grund: 'Diese Datei hat GPU2Pass schon verkleinert.' };

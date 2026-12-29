@@ -85,9 +85,9 @@ function verlaufCsv(liste) {
   const en = Sprache.ort.startsWith('en'), trenn = en ? ',' : ';', zahl = (v, n) => v == null || !Number.isFinite(v) ? '' : en ? v.toFixed(n) : v.toFixed(n).replace('.', ',');
   // Ein Name, der mit = + - @ beginnt, wäre in Excel eine Formel
   const feld = v => { let s = String(v ?? ''); if (/^[=+\-@\t]/.test(s) && !/^-?[\d.,]+$/.test(s)) s = `'${s}`; return /["\r\n;,]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const kopf = ['Datum', 'Dateiname', 'Art', 'Vorher (MB)', 'Nachher (MB)', 'Gespart (%)', 'VMAF', 'Dauer (s)', 'Quelle', 'Ergebnis'].map(x => Sprache.t(x));
+  const kopf = ['Datum', 'Dateiname', 'Art', 'Vorher (MB)', 'Nachher (MB)', 'Gespart (%)', 'VMAF', 'SSIMULACRA 2', 'Dauer (s)', 'Quelle', 'Ergebnis'].map(x => Sprache.t(x));
   const zeilen = liste.map(h => [new Date(h.t).toLocaleString('sv-SE'), h.n, Sprache.t(h.x ? 'verworfen' : KIND[h.m] || ''), zahl(h.i / 1048576, 1), zahl(h.b / 1048576, 1),
-    h.f && h.i ? zahl((1 - h.b / h.i) * 100, 1) : '', zahl(h.v, 2), zahl(h.s, 1), h.p, h.x ? '' : h.o]);
+    h.f && h.i ? zahl((1 - h.b / h.i) * 100, 1) : '', zahl(h.v, 2), zahl(h.u, 2), zahl(h.s, 1), h.p, h.x ? '' : h.o]);
   return '\ufeff' + [kopf, ...zeilen].map(z => z.map(feld).join(trenn)).join('\r\n') + '\r\n';
 }
 $('#hist-csv').onclick = async () => {

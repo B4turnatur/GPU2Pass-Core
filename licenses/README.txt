@@ -15,6 +15,10 @@ libvmaf, commit a6ed0f18285cab504b779bbccb0bbaddc3bf44c2, https://github.com/Net
     Licence: BSD-2-Clause-Patent (libvmaf.txt). Modified: own small thread layer; CUDA kernels built with clang (ffmpeg.exe);
     further changes of our own (g2pnv.exe).
 
+SSIMULACRA 2 in g2pnv.exe
+    Own CUDA code after the reference by Cloudinary, https://github.com/cloudinary/ssimulacra2, and libjxl
+    Licence of both: BSD-3-Clause (ssimulacra2.txt)
+
 dav1d, commit 39834d7f71c85a9c555f2ddd7a7add6d671750de, https://code.videolan.org/videolan/dav1d
     Licence: BSD-2-Clause (dav1d.txt)
 

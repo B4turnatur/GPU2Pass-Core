@@ -123,7 +123,7 @@ if (!isObj(histSum)) histSum = { files: 0, in: 0, out: 0 };
 /** Fertigen Auftrag merken. Die Summe läuft getrennt mit, damit sie auch nach dem Kürzen der Liste stimmt. */
 function remember(src, r, mode, job) {
   const fair = counts(r, mode, job);
-  hist.unshift({ t: Date.now(), n: src.name, p: src.path, o: r.outputs?.[0] || '', i: r.in_bytes, b: r.out_bytes, s: r.seconds, m: mode, v: r.smart?.vmaf_mean, f: fair, x: !!r.discarded, c: src.codec, z: job?.codec, w: Math.round(src.w || 0) || undefined }); // c, z = Format vorher und nachher, seit 4.5; w = Aufwand für die Zeitschätzung, seit 5.0
+  hist.unshift({ t: Date.now(), n: src.name, p: src.path, o: r.outputs?.[0] || '', i: r.in_bytes, b: r.out_bytes, s: r.seconds, m: mode, v: r.smart?.metric === 'ssimu2' ? undefined : r.smart?.vmaf_mean, u: r.smart?.metric === 'ssimu2' ? r.smart.vmaf_mean : undefined, f: fair, x: !!r.discarded, c: src.codec, z: job?.codec, w: Math.round(src.w || 0) || undefined }); // c, z = Format vorher und nachher, seit 4.5; w = Aufwand für die Zeitschätzung, seit 5.0; u = Note in SSIMULACRA 2 statt v
   if (hist.length > HIST_MAX) hist.length = HIST_MAX;
   if (!r.discarded) histSum.files++;
   if (fair) { histSum.in += r.in_bytes; histSum.out += r.out_bytes; }
@@ -137,7 +137,7 @@ function paintHistory() {
   $('#hist-sum').innerHTML = histSum.files ? `<b>${fmtBytes(Math.max(0, saved))}</b> gespart${histSum.in ? ` · ${fmtBytes(histSum.in)} → ${fmtBytes(histSum.out)}` : ''} · ${histSum.files} ${histSum.files === 1 ? 'Datei' : 'Dateien'}` : 'Hier steht später, was schon verarbeitet wurde und wie viel Platz das gespart hat.';
   const when = h => new Date(h.t).toLocaleString(Sprache.ort, { dateStyle: 'medium', timeStyle: 'short' });
   const hits = hist.map((h, i) => ({ h, i })).filter(({ h }) => { const t = `${h.n} ${h.p} ${h.o} ${when(h)} ${KIND[h.m] || ''} ${Sprache.t(KIND[h.m] || '')}`.toLowerCase(); return words.every(w => t.includes(w)); });
-  $('#hist-list').innerHTML = hits.slice(0, 300).map(({ h, i }) => `<div class="hist-row"><div><b translate="no" title="${esc(h.p)}">${esc(h.n)}</b><span>${when(h)} · ${KIND[h.m] || ''}${h.s ? ` · ${fmtDur(h.s)}` : ''}${h.v ? ` · VMAF ${de(h.v)}` : ''}</span></div>` +
+  $('#hist-list').innerHTML = hits.slice(0, 300).map(({ h, i }) => `<div class="hist-row"><div><b translate="no" title="${esc(h.p)}">${esc(h.n)}</b><span>${when(h)} · ${KIND[h.m] || ''}${h.s ? ` · ${fmtDur(h.s)}` : ''}${h.v ? ` · VMAF ${de(h.v)}` : h.u ? ` · SSIMU2 ${de(h.u)}` : ''}</span></div>` +
     `<span class="hist-size">${h.x ? 'verworfen – nicht kleiner' : h.f ? `${fmtBytes(h.i)} → ${fmtBytes(h.b)} <b>${pctChange(h.b, h.i)}</b>` : fmtBytes(h.b)}</span>` +
     `${h.o && !h.x ? `<button class="btn small" data-show-i="${i}">Zeigen</button>` : ''}<button class="btn ghost small" data-add-i="${i}" title="Quelle noch einmal in die Liste legen">Einreihen</button></div>`).join('') +
     (hits.length > 300 ? `<p class="hint">… und ${hits.length - 300} weitere. Die Suche grenzt das ein.</p>` : '') || (hist.length ? '<p class="hint">Nichts gefunden.</p>' : '');

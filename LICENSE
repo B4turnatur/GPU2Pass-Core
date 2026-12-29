@@ -1,0 +1,22 @@
+Copyright (c) 2026 B4turnatur. All rights reserved.
+
+This is not open source software.
+
+You were given access to this repository privately. You may read the code,
+build it and run it on your own computers for evaluation, and discuss it with
+the author.
+
+Without written permission from the author you may not publish it, pass it on
+(in full or in part, as source code or in compiled form), or use the code or
+parts of it in other software.
+
+Ideas and feedback you share in return are welcome. Send code only if you agree
+that the author may use it in GPU2Pass.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. THE AUTHOR IS NOT LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY
+ARISING FROM THE SOFTWARE OR ITS USE.
+
+Exceptions: native/libvmaf/one-stream.patch changes libvmaf by Netflix and is
+under the same license as libvmaf (BSD-2-Clause Plus Patent).
+native/libvmaf/pthread.h may be used freely (0BSD).

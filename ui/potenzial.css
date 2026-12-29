@@ -1,0 +1,3 @@
+/* Schätzung in der Warteschlange. Betont sind nur „viel“ und „kaum“, danach handelt man. Grün bleibt fertigen Dateien vorbehalten. */
+.pot[data-pot=viel] { color: var(--text); }
+.pot[data-pot=kaum] { color: var(--warn); }

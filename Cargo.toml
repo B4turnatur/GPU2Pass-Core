@@ -1,0 +1,21 @@
+[package]
+name = "gpu2pass-core"
+version = "7.2.2"
+description = "GPU2Pass Core - shrink videos on the graphics card"
+publish = false
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# custom-protocol: Oberflaeche (Ordner ui/) wird fest in die .exe eingebaut - so reicht "cargo build", ohne Tauri-CLI.
+# protocol-asset: die Vorschau darf Videodateien von der Platte laden.
+tauri = { version = "2", features = ["custom-protocol", "protocol-asset"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+strip = true

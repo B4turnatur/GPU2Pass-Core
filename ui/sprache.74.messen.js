@@ -1,4 +1,4 @@
-// GPU2Pass 7.3 – Wörterbuch Deutsch=Englisch für die Wahl des Messverfahrens (Regeln in sprache.js). Prüfen: node tools/sprache_pruefen.mjs
+// GPU2Pass 7.3 – Wörterbuch Deutsch=Englisch für die Wahl des Messverfahrens (Regeln in sprache.js).
 window.SPRACHE_EN += String.raw`
 SSIMULACRA 2
 SSIMU2

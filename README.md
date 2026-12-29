@@ -32,13 +32,16 @@ Comments and many names in the code are German, the window speaks English and Ge
 
 ## Try it
 
-The quick way needs only [Rust](https://rustup.rs) and the released app, because that already contains the GPU helper and a matching ffmpeg.
+**Without building:** download `GPU2Pass-Core-<version>-portable.zip` from the [releases](../../releases), unzip the whole folder and start
+`gpu2pass-core.exe`. It saves its settings in the folder itself. Windows will probably warn you, the program isn't signed.
 
-1. Install GPU2Pass from <https://www.gpu2pass.com>.
+**With your own changes to the app or the scheduling (Rust, UI):** this needs only [Rust](https://rustup.rs).
+
+1. Unzip the portable version.
 2. In this folder: `cargo build --release`
-3. Copy `target\release\gpu2pass-core.exe` into the folder where GPU2Pass is installed and start it there.
+3. Replace `gpu2pass-core.exe` in the portable folder with `target\release\gpu2pass-core.exe`.
 
-It keeps its settings in `%LOCALAPPDATA%\GPU2Pass-Core`, apart from the released app.
+Without `portable.txt` next to it, the program keeps its settings in `%LOCALAPPDATA%\GPU2Pass-Core`, apart from the released GPU2Pass.
 
 Without the window:
 
@@ -49,7 +52,7 @@ gpu2pass-core.exe --help
 
 ## Build everything
 
-`bauen.ps1` builds the app and `g2pnv.exe` into `dist\`. The helper needs Visual Studio 2022 Build Tools, CUDA Toolkit 12.8, LGPL FFmpeg
+`bauen.ps1` builds the app and `g2pnv.exe` into `dist\`. `portable.ps1` packs the portable version. The helper needs Visual Studio 2022 Build Tools, CUDA Toolkit 12.8, LGPL FFmpeg
 DLLs with import libraries, nv-codec-headers and the patched libvmaf. The scripts in [native/libvmaf](native/libvmaf) expect
 `C:\ffmpeg-frei-build` and `C:\ffmpeg-frei-lgpl`, so adjust the paths. For libvmaf 3.2.0:
 

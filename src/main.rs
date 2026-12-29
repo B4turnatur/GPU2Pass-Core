@@ -653,6 +653,10 @@ fn main() {
     if args.len() >= 3 && args[1] == "--befehl" {
         std::process::exit(cli_command(&args[2], args.get(3)));
     }
+    // Tragbare Fassung: Auch Einstellungen, Profile und Liste (Daten des Fensters) bleiben im Ordner des Programms
+    if let Some(d) = ff::portable().and(ff::data_dir()) {
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", d.join("window"));
+    }
     // „Mit GPU2Pass oeffnen“: laeuft schon ein Fenster, bekommt das die Dateien
     let files: Vec<String> = std::env::args_os()
         .skip(1)

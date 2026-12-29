@@ -2207,7 +2207,10 @@ pub fn probe_dir() -> PathBuf {
 }
 
 pub fn proxy_dir() -> PathBuf {
-    std::env::temp_dir().join("gpu2pass-core-vorschau")
+    match ff::portable().and(ff::data_dir()) {
+        Some(d) => d.join("temp"),
+        None => std::env::temp_dir().join("gpu2pass-core-vorschau"),
+    }
 }
 
 /// Vorschau-Kopien loeschen, die aelter als drei Tage sind (beim Programmstart).

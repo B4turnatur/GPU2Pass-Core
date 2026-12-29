@@ -239,12 +239,21 @@ fn writable(dir: &Path) -> bool {
     std::fs::remove_file(probe).is_ok()
 }
 
+/// Tragbare Fassung: Liegt `portable.txt` neben dem Programm, bleibt alles in diesem Ordner. Das hier ist der Ordner des Programms.
+pub fn portable() -> Option<&'static Path> {
+    static ORDNER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    ORDNER.get_or_init(|| {
+        let d = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        d.join("portable.txt").is_file().then_some(d)
+    }).as_deref()
+}
+
 pub fn data_dir() -> Option<&'static Path> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let local = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("GPU2Pass-Core"));
-        let portable = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("work/GPU2Pass")));
-        [local, portable, Some(std::env::temp_dir().join("GPU2Pass-Core"))]
+        // Ist der Ordner schreibgeschuetzt (zum Beispiel unter „Programme“), geht es wie bei der normalen Fassung weiter
+        [portable().map(|d| d.join("data")), local, Some(std::env::temp_dir().join("GPU2Pass-Core"))]
             .into_iter().flatten().find(|p| writable(p))
     }).as_deref()
 }
@@ -472,6 +481,7 @@ fn card_result(found: Vec<(&str, Option<&'static str>)>) -> (Vec<String>, &'stat
 }
 
 /// Sucht ffmpeg + ffprobe: angegebener Ordner, sonst `G2P_FFMPEG` (Tests), sonst C:\ffmpeg-cuda\bin, sonst neben der .exe, sonst PATH.
+/// Die tragbare Fassung nimmt immer zuerst das ffmpeg, das bei ihr liegt.
 pub fn find_tools(dir: Option<&str>) -> Result<Tools, String> {
     let test = std::env::var("G2P_FFMPEG").ok();
     let wanted = dir.map(str::trim).filter(|d| !d.is_empty()).or(test.as_deref().filter(|d| !d.is_empty()));
@@ -480,6 +490,7 @@ pub fn find_tools(dir: Option<&str>) -> Result<Tools, String> {
         let p = PathBuf::from(d);
         dirs.push(if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) });
     } else {
+        dirs.extend(portable().map(Path::to_path_buf));
         dirs.push(PathBuf::from(GPU_FFMPEG_DIR));
         if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
             dirs.push(d);

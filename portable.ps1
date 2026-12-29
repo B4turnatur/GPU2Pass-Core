@@ -28,7 +28,7 @@ Unzip the whole folder first, then start gpu2pass-core.exe.
 - Move or copy the folder and your settings come along.
 - Command line: gpu2pass-core.exe --help
 
-Private preview, please don't pass it on. See LICENSE.txt.
+Source code and license: https://github.com/B4turnatur/GPU2Pass-Core
 '@ | Set-Content "$out\READ ME.txt" -Encoding utf8
 'This file makes GPU2Pass Core portable: everything it saves stays in this folder.' | Set-Content "$out\portable.txt" -Encoding ascii
 $zip = "$out.zip"

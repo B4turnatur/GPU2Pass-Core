@@ -3,7 +3,7 @@
 A quality targeted encoder for NVIDIA cards. It steers NVENC **while** it is encoding instead of probing first and encoding again.
 This repository holds the engine and a cut-down version of the app with two areas, *Shrink* and *Library*.
 
-> **Private preview.** You were invited to read, build and discuss this. Please don't pass it on. See [LICENSE](LICENSE).
+> The source is here to read, build and discuss. It is **not open source**, see [LICENSE](LICENSE). Feedback is welcome in the [issues](../../issues).
 
 ## Where to look
 

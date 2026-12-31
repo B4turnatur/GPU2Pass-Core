@@ -1,5 +1,8 @@
 # GPU2Pass Core
 
+> **This repository is archived.** GPU2Pass is open source now, with a newer version of this engine:
+> **[B4turnatur/GPU2Pass-Source](https://github.com/B4turnatur/GPU2Pass-Source)** (GPL-3.0). Please go there for the current code, downloads and issues.
+
 A quality targeted encoder for NVIDIA cards. It steers NVENC **while** it is encoding instead of probing first and encoding again.
 This repository holds the engine and a cut-down version of the app with two areas, *Shrink* and *Library*.
 
